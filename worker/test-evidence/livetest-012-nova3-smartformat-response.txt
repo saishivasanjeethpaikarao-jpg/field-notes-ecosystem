@@ -1,0 +1,1 @@
+{"status":"done","text":"Person 1: This is a field notes test recording. The cotton trial in Block 7 shows good germination after Monday irrigation. Follow-up on the new seed variety next week.","summary":"Cotton trial in Block 7 showed good germination after Monday irrigation. Follow-up on the new seed variety next week.","speakers":true,"engine":"nova-3"}

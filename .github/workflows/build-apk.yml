@@ -1,0 +1,46 @@
+name: build-apk
+
+# Manual-only trigger: the user runs a build from the Actions tab when they
+# want one. No automatic runs, so no surprise usage.
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Dependencies
+        working-directory: field_notes
+        run: flutter pub get
+
+      # The whole test suite gates the APK: a red build ships nothing.
+      - name: Tests
+        working-directory: field_notes
+        run: flutter test
+
+      # Debug APK installs alongside the old v1.2.0 app (different package id
+      # ai.arena.fieldnotes). Signing: shared debug keystore comes from the
+      # repo secret so every CI build signs the same cert and phones upgrade
+      # in place. The keystore never lives in the repo or its history.
+      - name: Restore signing keystore
+        working-directory: field_notes
+        run: |
+          mkdir -p android/app
+          printf '%s' "${{ secrets.FIELD_NOTES_DEBUG_KEYSTORE }}" | base64 -d > android/app/debug.keystore
+
+      - name: Build debug APK
+        working-directory: field_notes
+        run: flutter build apk --debug
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: field-notes-debug-apk
+          path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 30

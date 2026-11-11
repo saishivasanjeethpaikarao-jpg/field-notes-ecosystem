@@ -1,0 +1,113 @@
+[
+ {
+  "ts": "Wednesday, November 11, 2026, 4:24:09 PM IST",
+  "path": "field_notes/android/app/build.gradle.kts",
+  "edits": [
+   {
+    "oldText": "in\\.arenaai\\.field_notes",
+    "newText": "ai.arena.fieldnotes"
+   }
+  ],
+  "via": "bash"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 4:24:09 PM IST",
+  "path": "field_notes/android/app/src/main/kotlin/ai/arena/fieldnotes/MainActivity.kt",
+  "edits": [
+   {
+    "oldText": "package in\\.arenaai\\.field_notes",
+    "newText": "package ai.arena.fieldnotes"
+   }
+  ],
+  "via": "bash"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:51:13 PM IST",
+  "path": "field_notes/android/app/build.gradle.kts",
+  "edits": [
+   {
+    "oldText": "        versionCode = flutter.versionCode\n        versionName = flutter.versionName\n    }",
+    "newText": "        versionCode = flutter.versionCode\n        versionName = flutter.versionName\n        ndk {\n            // Only the realme (and every modern phone) we target is arm64;\n            // skipping the other sherpa-onnx ABIs keeps the build inside the\n            // box's limits and the APK smaller.\n            abiFilters += listOf(\"arm64-v8a\")\n        }\n    }"
+   }
+  ],
+  "via": "edit"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:51:53 PM IST",
+  "path": "field_notes/android/gradle.properties",
+  "edits": [
+   {
+    "oldText": "org.gradle.jvmargs=.*",
+    "newText": "org.gradle.jvmargs=-Xmx448m -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m -XX:+UseSerialGC"
+   }
+  ],
+  "via": "bash"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:53:00 PM IST",
+  "path": "field_notes/android/app/build.gradle.kts",
+  "edits": [
+   {
+    "oldText": "android {\n    namespace = \"ai.arena.field_notes\"\n    compileSdk = flutter.compileSdkVersion\n    ndkVersion = flutter.ndkVersion",
+    "newText": "android {\n    namespace = \"ai.arena.field_notes\"\n    compileSdk = flutter.compileSdkVersion\n    ndkVersion = flutter.ndkVersion\n\n    packagingOptions {\n        jniLibs.excludes += setOf(\n            \"**/x86_64/**\",\n            \"**/x86/**\",\n            \"**/armeabi-v7a/**\"\n        )\n    }"
+   }
+  ],
+  "via": "edit"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:53:04 PM IST",
+  "path": "field_notes/android/app/src/main/AndroidManifest.xml",
+  "edits": [
+   {
+    "oldText": "    <application\n        android:label=\"field_notes\"\n        android:name=\"${applicationName}\"\n        android:icon=\"@mipmap/ic_launcher\">",
+    "newText": "    <application\n        android:label=\"field_notes\"\n        android:name=\"${applicationName}\"\n        android:extractNativeLibs=\"true\"\n        android:icon=\"@mipmap/ic_launcher\">"
+   }
+  ],
+  "via": "edit"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:53:40 PM IST",
+  "path": "field_notes/android/app/src/main/AndroidManifest.xml",
+  "edits": [
+   {
+    "oldText": "        android:extractNativeLibs=\"true\"\n",
+    "newText": ""
+   }
+  ],
+  "via": "edit"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 5:53:40 PM IST",
+  "path": "field_notes/android/app/build.gradle.kts",
+  "edits": [
+   {
+    "oldText": "    packagingOptions {\n        jniLibs.excludes += setOf(\n            \"**/x86_64/**\",\n            \"**/x86/**\",\n            \"**/armeabi-v7a/**\"\n        )\n    }",
+    "newText": "    packagingOptions {\n        // Compress native libs into the APK (legacy packaging) so the\n        // sherpa-onnx/onnxruntime .so files stay small enough to share.\n        jniLibs.useLegacyPackaging = true\n        jniLibs.excludes += setOf(\n            \"**/x86_64/**\",\n            \"**/x86/**\",\n            \"**/armeabi-v7a/**\"\n        )\n    }"
+   }
+  ],
+  "via": "edit"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 6:11:12 PM IST",
+  "path": "field_notes/android/app/src/main/AndroidManifest.xml",
+  "edits": [
+   {
+    "oldText": "    <queries>\n        <intent>\n            <action android:name=\"android.intent.action.PROCESS_TEXT\"/>\n            <data android:mimeType=\"text/plain\"/>\n        </intent>\n    </queries>",
+    "newText": "    <queries>\n        <intent>\n            <action android:name=\"android.intent.action.PROCESS_TEXT\"/>\n            <data android:mimeType=\"text/plain\"/>\n        </intent>\n        <!-- Needed so the \"Add to Google Calendar\" suggestion links can open\n             the browser / Calendar app on Android 11+. -->\n        <intent>\n            <action android:name=\"android.intent.action.VIEW\"/>\n            <data android:scheme=\"https\"/>\n        </intent>\n    </queries>"
+   }
+  ],
+  "via": "bash"
+ },
+ {
+  "ts": "Wednesday, November 11, 2026, 9:41 PM IST",
+  "path": "field_notes/android/app/src/main/AndroidManifest.xml",
+  "edits": [
+   {
+    "oldText": "    <application",
+    "newText": "    <uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\"/>\n    <application"
+   }
+  ],
+  "via": "edit",
+  "note": "Applied after `flutter create .` regenerates the scaffolding in CI: Android 13+ needs this permission for the transcript-ready notification."
+ }
+]

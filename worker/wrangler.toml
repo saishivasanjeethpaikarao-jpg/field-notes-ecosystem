@@ -1,0 +1,32 @@
+name = "field-notes-transcribe"
+main = "src/worker.js"
+compatibility_date = "2026-11-11"
+
+# Cloudflare Workers AI binding: runs whisper-large-v3-turbo inside
+# Cloudflare's network. Billing is per audio minute on the account that
+# deploys this Worker.
+[ai]
+binding = "AI"
+
+# Server-side rate limit: 20 transcriptions per token per minute. Verified
+# against the current rate-limiting binding docs at deploy time; if the
+# binding shape has changed, deploy must stop and report, not guess.
+[[ratelimits]]
+name = "RATE_LIMITER"
+namespace_id = "1001"
+simple = { limit = 20, period = 60 }
+
+# Durable Object: per-user atomic job coordination (idempotency + daily
+# budgets). SQLite backend - available on the Workers Free plan; the
+# migration below is applied automatically by `wrangler deploy`, no
+# separate resource to create.
+[[durable_objects.bindings]]
+name = "JOB_COORDINATOR"
+class_name = "JobCoordinator"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["JobCoordinator"]
+
+# Secrets set with `wrangler secret put` (never in this file):
+#   API_TOKENS       - comma-separated per-user bearer tokens

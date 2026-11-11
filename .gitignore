@@ -1,0 +1,9 @@
+**/local.properties
+**/.dart_tool/
+**/build/
+**/node_modules/
+**/.idea/
+**/*.iml
+.DS_Store
+**/.wrangler/
+**/test/failures/
