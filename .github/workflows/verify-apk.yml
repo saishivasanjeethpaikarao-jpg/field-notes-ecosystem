@@ -14,7 +14,6 @@ jobs:
       - name: Download built APK artifact from run 43115190844
         uses: actions/download-artifact@v4
         with:
-          name: field-notes-debug-apk
           run-id: 43115190844
           artifact-ids: 13897683778
           repository: saishivasanjeethpaikarao-jpg/field-notes-ecosystem
