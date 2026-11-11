@@ -25,7 +25,7 @@ jobs:
           set -e
           cd apk
           ls -la
-          APK=$(ls *.apk | head -1)
+          APK=$(find . -name "*.apk" | head -1)
           echo "APK=$APK"
           echo '--- sha256 ---'
           sha256sum "$APK"
