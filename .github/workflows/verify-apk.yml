@@ -1,0 +1,40 @@
+name: verify-apk
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built APK artifact from run 43115190844
+        uses: actions/download-artifact@v4
+        with:
+          name: field-notes-debug-apk
+          run-id: 43115190844
+          artifact-ids: 13897683778
+          repository: saishivasanjeethpaikarao-jpg/field-notes-ecosystem
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: apk
+
+      - name: Inspect and verify APK
+        run: |
+          set -e
+          cd apk
+          ls -la
+          APK=$(ls *.apk | head -1)
+          echo "APK=$APK"
+          echo '--- sha256 ---'
+          sha256sum "$APK"
+          BT=$(ls "$ANDROID_HOME"/build-tools | sort -V | tail -1)
+          echo "build-tools=$BT"
+          echo '--- badging (head) ---'
+          "$ANDROID_HOME/build-tools/$BT/aapt" dump badging "$APK" | head -12
+          echo '--- permissions ---'
+          "$ANDROID_HOME/build-tools/$BT/aapt" dump permissions "$APK"
+          echo '--- signer certs ---'
+          "$ANDROID_HOME/build-tools/$BT/apksigner" verify --print-certs "$APK"
