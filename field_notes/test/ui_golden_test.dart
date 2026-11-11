@@ -25,9 +25,31 @@ void main() {
     );
     // Real licensed fonts so the golden render shows readable labels/icons,
     // not the test placeholder font. Roboto + MaterialIcons ship with the
-    // Flutter SDK (same fonts Android uses).
-    const sdkFonts =
-        '/home/sandbox/android-toolchain/flutter/bin/cache/artifacts/material_fonts';
+    // Flutter SDK (same fonts Android uses). Locate the SDK portably:
+    // FLUTTER_ROOT when the flutter tool exports it, otherwise walk up from
+    // the running test binary (flutter_tester/dart live inside the SDK).
+    // Hardcoding an absolute path breaks on any machine but the original
+    // dev box (this exact bug failed all 8 goldens on CI).
+    String findSdkFonts() {
+      final candidates = <String>[
+        if (Platform.environment['FLUTTER_ROOT'] != null)
+          Platform.environment['FLUTTER_ROOT']!,
+      ];
+      var dir = File(Platform.resolvedExecutable).parent;
+      for (var i = 0; i < 12; i++) {
+        candidates.add(dir.path);
+        final parent = dir.parent;
+        if (parent.path == dir.path) break;
+        dir = parent;
+      }
+      for (final c in candidates) {
+        final fonts = '$c/bin/cache/artifacts/material_fonts';
+        if (File('$fonts/Roboto-Regular.ttf').existsSync()) return fonts;
+      }
+      throw StateError('Flutter SDK material_fonts not found from: $candidates');
+    }
+
+    final sdkFonts = findSdkFonts();
     final roboto = FontLoader('Roboto')
       ..addFont(File('$sdkFonts/Roboto-Regular.ttf').readAsBytes().then((b) => b.buffer.asByteData()));
     final icons = FontLoader('MaterialIcons')
