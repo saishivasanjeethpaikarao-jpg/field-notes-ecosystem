@@ -6,7 +6,8 @@ plugins {
 
 android {
     namespace = "ai.arena.fieldnotes"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_plugin_android_lifecycle (via file_picker) requires compileSdk 36
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     signingConfigs {
