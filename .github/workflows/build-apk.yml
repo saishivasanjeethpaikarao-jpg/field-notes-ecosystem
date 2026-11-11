@@ -13,6 +13,10 @@ jobs:
 
       - uses: subosito/flutter-action@v2
         with:
+          # Pinned: goldens and local verification are generated on 3.47.9.
+          # channel:stable moved to 3.50.0 on 2026-11-11 and all 8 golden
+          # tests mismatched; upgrade deliberately with a golden refresh.
+          flutter-version: '3.47.9'
           channel: stable
           cache: true
 
