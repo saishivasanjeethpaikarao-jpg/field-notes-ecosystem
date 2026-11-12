@@ -30,8 +30,11 @@ class FieldNotesNotifications {
       return;
     }
     try {
-      await _plugin.initialize(const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+      await _plugin.initialize(
+        const InitializationSettings(
+          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+        ),
+      );
     } catch (_) {
       // Notifications are nice-to-have; the app must work without them.
     }
