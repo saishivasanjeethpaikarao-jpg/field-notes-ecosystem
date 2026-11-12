@@ -54,8 +54,6 @@ void main() {
 String formatDuration(int sec) =>
     '${(sec ~/ 60).toString().padLeft(2, '0')}:${(sec % 60).toString().padLeft(2, '0')}';
 
-
-
 /// Persists simple app settings (which transcription provider is active).
 class SettingsStore {
   SettingsStore({Directory? dir}) : _dir = dir;
@@ -101,10 +99,12 @@ class RecordingSession {
 
   Future<void> mark(String audioPath, DateTime startedAt) async {
     final f = await _markerFile();
-    await f.writeAsString(jsonEncode({
-      'audioPath': audioPath,
-      'startedAt': startedAt.toIso8601String(),
-    }));
+    await f.writeAsString(
+      jsonEncode({
+        'audioPath': audioPath,
+        'startedAt': startedAt.toIso8601String(),
+      }),
+    );
   }
 
   Future<void> clear() async {
@@ -130,7 +130,8 @@ class RecordingSession {
       return Note(
         id: DateTime.now().millisecondsSinceEpoch.toString(),
         createdAt:
-            DateTime.tryParse(j['startedAt'] as String? ?? '') ?? DateTime.now(),
+            DateTime.tryParse(j['startedAt'] as String? ?? '') ??
+            DateTime.now(),
         type: 'Field Visit',
         audioPath: audioPath,
         durationSec: 0, // unknown after a kill
@@ -153,10 +154,11 @@ ThemeData buildFieldNotesTheme({String? fontFamily}) {
     appBarTheme: AppBarTheme(
       centerTitle: false,
       titleTextStyle: TextStyle(
-          color: brand,
-          fontSize: 24,
-          fontWeight: FontWeight.w600,
-          fontFamily: fontFamily),
+        color: brand,
+        fontSize: 24,
+        fontWeight: FontWeight.w600,
+        fontFamily: fontFamily,
+      ),
     ),
   );
 }
@@ -236,6 +238,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
   String? _downloadingModelId;
   double? _downloadProgress; // null = not downloading
   String? _transcribingNoteId;
+  final Set<String> _activeTranscriptions = {};
 
   bool get _cloudConfigured =>
       _cloudEndpoint.isNotEmpty && _cloudToken.isNotEmpty;
@@ -244,7 +247,9 @@ class _NotesHomePageState extends State<NotesHomePage> {
     if (_providerId == 'cloud') {
       if (_cloudConfigured) {
         return CloudTranscriptionProvider(
-            endpoint: _cloudEndpoint, token: _cloudToken);
+          endpoint: _cloudEndpoint,
+          token: _cloudToken,
+        );
       }
       // Selected but not connected yet: behave like no provider and let the
       // settings page explain, never pretend a transcript can happen.
@@ -304,7 +309,9 @@ class _NotesHomePageState extends State<NotesHomePage> {
       try {
         await _store.save(_notes);
       } catch (_) {
-        _snack('Recovered audio is on the phone, but the note list could not be saved.');
+        _snack(
+          'Recovered audio is on the phone, but the note list could not be saved.',
+        );
       }
     }
   }
@@ -353,9 +360,13 @@ class _NotesHomePageState extends State<NotesHomePage> {
     final serviceOk = await _startForegroundService();
     try {
       await _recorder.start(
-          const RecordConfig(
-              encoder: AudioEncoder.wav, sampleRate: 16000, numChannels: 1),
-          path: path);
+        const RecordConfig(
+          encoder: AudioEncoder.wav,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: path,
+      );
     } catch (_) {
       try {
         await FlutterForegroundTask.stopService();
@@ -375,7 +386,9 @@ class _NotesHomePageState extends State<NotesHomePage> {
       _pocketMode = serviceOk;
     });
     if (!serviceOk) {
-      _snack('Background recording is unavailable. Keep the screen on for this one.');
+      _snack(
+        'Background recording is unavailable. Keep the screen on for this one.',
+      );
     }
   }
 
@@ -405,7 +418,6 @@ class _NotesHomePageState extends State<NotesHomePage> {
       _snack('Recording failed. No audio was captured.');
       return;
     }
-    await _session.clear();
     final note = Note(
       id: DateTime.now().millisecondsSinceEpoch.toString(),
       createdAt: _startedAt ?? DateTime.now(),
@@ -416,6 +428,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
     setState(() => _notes.insert(0, note));
     try {
       await _store.save(_notes);
+      await _session.clear();
       _snack('Note saved with its audio.');
     } catch (_) {
       _snack('Audio is kept on the phone, but the note list failed to save.');
@@ -438,31 +451,63 @@ class _NotesHomePageState extends State<NotesHomePage> {
     );
   }
 
+  /// Saves a copy of the recording wherever the user chooses (system
+  /// document picker - Downloads, Drive, etc). Returns without a message
+  /// when the user cancels the picker.
+  Future<void> _saveCopyNote(Note n) async {
+    if (!audioAvailable(n)) {
+      _snack('The audio file for this note is missing from the phone.');
+      return;
+    }
+    try {
+      final bytes = await File(n.audioPath).readAsBytes();
+      final ext = n.audioPath.toLowerCase().endsWith('.m4a') ? 'm4a' : 'wav';
+      final name =
+          'Field Visit ${DateFormat('d MMM yyyy h-mm a').format(n.createdAt)}.$ext';
+      final saved = await FilePicker.platform.saveFile(
+        dialogTitle: 'Save a copy of the recording',
+        fileName: name,
+        type: FileType.custom,
+        allowedExtensions: [ext],
+        bytes: bytes,
+      );
+      if (saved != null) _snack('Copy saved.');
+    } catch (_) {
+      _snack('Could not save a copy on this phone.');
+    }
+  }
+
   Future<void> _openReview(Note n) async {
     final isWav = n.audioPath.toLowerCase().endsWith('.wav');
     final canTranscribe = _providerId == 'cloud'
         ? _cloudConfigured
         : _providerId != 'none' && isWav;
     final reason = isWav
-        ? 'Transcription is off. Turn it on from the settings icon first.'
+        ? 'Transcription is off. Open Settings to choose a provider.'
         : 'Only WAV recordings can be transcribed on-device. Older m4a notes can be shared out instead.';
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ReviewScreen(
-        note: n,
-        canTranscribe: canTranscribe,
-        transcribeUnavailableReason: reason,
-        onTranscribe:
-            canTranscribe ? () => _provider.transcribe(n.audioPath) : null,
-        onSaved: () async {
-          try {
-            await _store.save(_notes);
-          } catch (_) {
-            _snack('Could not save the changes.');
-          }
-          if (mounted) setState(() {});
-        },
+    await Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => ReviewScreen(
+          note: n,
+          canTranscribe: canTranscribe,
+          transcribeUnavailableReason: reason,
+          onTranscribe: canTranscribe ? () => _transcribeNote(n) : null,
+          onShareAudio: () => _shareNote(n),
+          onSaveCopyAudio: () => _saveCopyNote(n),
+          // Tests drive the app with debug notes; playback stays off the
+          // platform audio channel there.
+          debugDisablePlayback: widget.debugNotes != null,
+          onSaved: () async {
+            try {
+              await _store.save(_notes);
+            } catch (_) {
+              _snack('Could not save the changes.');
+            }
+            if (mounted) setState(() {});
+          },
+        ),
       ),
-    ));
+    );
     if (mounted) setState(() {});
   }
 
@@ -476,8 +521,9 @@ class _NotesHomePageState extends State<NotesHomePage> {
       final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
       final file = File('${dir.path}/field-notes-export-$stamp.zip');
       await exportNotes(_notes, file);
-      await Share.shareXFiles([XFile(file.path)],
-          text: 'Field Notes export (${_notes.length} notes)');
+      await Share.shareXFiles([
+        XFile(file.path),
+      ], text: 'Field Notes export (${_notes.length} notes)');
     } catch (_) {
       _snack('Export failed. The notes are still safe on this phone.');
     }
@@ -485,13 +531,18 @@ class _NotesHomePageState extends State<NotesHomePage> {
 
   Future<void> _importNotes() async {
     try {
-      final picked = await FilePicker.platform
-          .pickFiles(type: FileType.custom, allowedExtensions: ['zip']);
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['zip'],
+      );
       final path = picked?.files.single.path;
       if (path == null) return;
       final docs = await getApplicationDocumentsDirectory();
       final (imported, result) = await importNotes(
-          File(path), docs, _notes.map((n) => n.id).toSet());
+        File(path),
+        docs,
+        _notes.map((n) => n.id).toSet(),
+      );
       if (!result.ok) {
         _snack(result.error!);
         return;
@@ -508,17 +559,19 @@ class _NotesHomePageState extends State<NotesHomePage> {
         }
       }
       _snack(
-          'Import done: ${result.imported} new, ${result.skippedExisting} already here${result.missingAudio > 0 ? ', ${result.missingAudio} without audio' : ''}${result.skippedMalformed > 0 ? ', ${result.skippedMalformed} unreadable entries skipped' : ''}.');
+        'Import done: ${result.imported} new, ${result.skippedExisting} already here${result.missingAudio > 0 ? ', ${result.missingAudio} without audio' : ''}${result.skippedMalformed > 0 ? ', ${result.skippedMalformed} unreadable entries skipped' : ''}.',
+      );
     } catch (_) {
       _snack('Import failed. Nothing was changed.');
     }
   }
 
   @visibleForTesting
-  void debugConfigureCloud(
-      {required String endpoint,
-      required String token,
-      Map<String, String>? states}) {
+  void debugConfigureCloud({
+    required String endpoint,
+    required String token,
+    Map<String, String>? states,
+  }) {
     _providerId = 'cloud';
     _cloudEndpoint = endpoint;
     _cloudToken = token;
@@ -557,17 +610,22 @@ class _NotesHomePageState extends State<NotesHomePage> {
     try {
       await _queue?.save(_cloudStates);
     } catch (_) {
-      _snack('Transcription state kept for this session, but saving it failed.');
+      _snack(
+        'Transcription state kept for this session, but saving it failed.',
+      );
     }
   }
 
-  Future<void> _transcribeNote(Note n, {bool silent = false}) async {
-    // Idempotency: a user tap on a note already waiting on the cloud must
-    // not send the audio again - a second upload bills twice. The queue
-    // retry (silent) MAY re-send: the v1 Worker is synchronous, so a
-    // 'pending' entry means the app died mid-request, not that the server
-    // is still working. When the Worker gains job polling (202 + job id),
-    // pending retries must poll instead of re-uploading.
+  Future<TranscriptResult> _transcribeNote(
+    Note n, {
+    bool silent = false,
+  }) async {
+    if (_activeTranscriptions.contains(n.id)) {
+      return TranscriptResult(
+        status: TranscriptionStatus.pending,
+        providerId: _providerId,
+      );
+    }
     if (_providerId == 'cloud' && !silent) {
       // Android 13+ asks once; the app fully works without the grant.
       try {
@@ -576,22 +634,46 @@ class _NotesHomePageState extends State<NotesHomePage> {
     }
     if (_providerId == 'cloud' && _cloudStates[n.id] == 'pending' && !silent) {
       _snack('Already sent for transcription - waiting for the result.');
-      return;
+      return const TranscriptResult(
+        status: TranscriptionStatus.pending,
+        providerId: 'cloud',
+      );
     }
+    _activeTranscriptions.add(n.id);
     setState(() => _transcribingNoteId = n.id);
-    final result = await _provider.transcribe(n.audioPath);
-    if (!mounted) return;
+    final provider = _provider;
+    if (provider is CloudTranscriptionProvider) {
+      provider.noteId = n.id;
+      // Persist BEFORE upload, including the very first attempt.
+      await _setCloudState(n.id, 'pending');
+    }
+    TranscriptResult result;
+    try {
+      result = await provider.transcribe(n.audioPath);
+    } catch (_) {
+      result = TranscriptResult(
+        status: TranscriptionStatus.failed,
+        providerId: provider.id,
+        error: 'Transcription failed. Your recording was not deleted.',
+      );
+    } finally {
+      _activeTranscriptions.remove(n.id);
+    }
+    if (!mounted) return result;
     setState(() => _transcribingNoteId = null);
     if (result.status == TranscriptionStatus.done) {
       setState(() {
+        n.speakersSeparated =
+            result.speakersSeparated ?? (provider.isLocalOnly ? false : null);
+        n.transcriptionEngine = result.engine;
         n.originalTranscript = result.text;
         n.transcript = result.text;
         if (result.summary.isNotEmpty) n.summary = result.summary;
       });
       _cancelPendingRetry(n.id);
-      await _setCloudState(n.id, null);
       try {
         await _store.save(_notes);
+        await _setCloudState(n.id, null);
       } catch (_) {
         _snack('Transcript shown, but saving it failed.');
       }
@@ -620,6 +702,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
     } else {
       _snack(result.error ?? 'Transcription failed.');
     }
+    return result;
   }
 
   Future<void> _downloadModel(WhisperModel model) async {
@@ -628,18 +711,23 @@ class _NotesHomePageState extends State<NotesHomePage> {
       _downloadProgress = 0;
     });
     try {
-      await _modelManager.download(model, onProgress: (p) {
-        if (mounted) setState(() => _downloadProgress = p);
-      });
+      await _modelManager.download(
+        model,
+        onProgress: (p) {
+          if (mounted) setState(() => _downloadProgress = p);
+        },
+      );
       final installed = await _modelManager.isInstalled(model);
       setState(() {
         _downloadingModelId = null;
         _downloadProgress = null;
         _modelInstalled[model.id] = installed;
       });
-      _snack(installed
-          ? 'Model downloaded. Transcription is ready.'
-          : 'Download finished but the model looks incomplete. Try again.');
+      _snack(
+        installed
+            ? 'Model downloaded. Transcription is ready.'
+            : 'Download finished but the model looks incomplete. Try again.',
+      );
     } catch (_) {
       setState(() {
         _downloadingModelId = null;
@@ -745,14 +833,16 @@ class _NotesHomePageState extends State<NotesHomePage> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(
-              icon: Icon(Icons.mic_none),
-              selectedIcon: Icon(Icons.mic),
-              label: 'Record'),
+            icon: Icon(Icons.mic_none),
+            selectedIcon: Icon(Icons.mic),
+            label: 'Record',
+          ),
           NavigationDestination(icon: Icon(Icons.list_alt), label: 'Notes'),
           NavigationDestination(
-              icon: Icon(Icons.settings_outlined),
-              selectedIcon: Icon(Icons.settings),
-              label: 'Settings'),
+            icon: Icon(Icons.settings_outlined),
+            selectedIcon: Icon(Icons.settings),
+            label: 'Settings',
+          ),
         ],
       ),
     );
