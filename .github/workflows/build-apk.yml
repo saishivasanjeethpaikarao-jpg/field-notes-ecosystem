@@ -8,14 +8,13 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
       - uses: subosito/flutter-action@v2
         with:
-          # Pinned: goldens and local verification are generated on 3.47.9.
-          # channel:stable moved to 3.50.0 on 2026-11-11 and all 8 golden
-          # tests mismatched; upgrade deliberately with a golden refresh.
+          # Pinned to the SDK used for local verification and golden masters.
           flutter-version: '3.47.9'
           channel: stable
           cache: true
@@ -40,8 +39,21 @@ jobs:
           printf '%s' "${{ secrets.FIELD_NOTES_DEBUG_KEYSTORE }}" | base64 -d > android/app/debug.keystore
 
       - name: Build debug APK
+        timeout-minutes: 15
         working-directory: field_notes
         run: flutter build apk --debug
+
+      - name: Verify APK identity and signing
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=field_notes/build/app/outputs/flutter-apk/app-debug.apk
+          BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          sha256sum "$APK"
+          "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='9' versionName='1.8.0'" /tmp/apk-badging.txt
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
+          grep -q 'Signer #1 certificate SHA-256 digest: 9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f' /tmp/apk-signing.txt
 
       - uses: actions/upload-artifact@v4
         with:
