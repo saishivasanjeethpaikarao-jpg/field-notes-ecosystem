@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'dart:convert';
-import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
@@ -31,6 +30,11 @@ void main() {
   );
 
   setUp(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          (call) async => Directory.systemTemp.path,
+        );
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
           const MethodChannel('com.llfbandit.record/messages'),
@@ -245,7 +249,10 @@ void main() {
       scrollable: find.byType(Scrollable).last,
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Edited - original kept'), findsOneWidget);
+    expect(
+      find.textContaining('Edited - original transcript kept'),
+      findsOneWidget,
+    );
     expect(find.textContaining('Dates mentioned'), findsOneWidget);
     // Back to the top so the golden shows the recording card.
     await tester.drag(find.byType(ListView).first, const Offset(0, 800));
@@ -306,12 +313,18 @@ void main() {
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.ios_share));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(
-      find.textContaining('audio file for this note is missing'),
-      findsOneWidget,
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Original audio (WAV / M4A)'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => tester.tap(find.widgetWithText(FilledButton, 'Share')),
     );
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.runAsync(
+      () => Future.delayed(const Duration(milliseconds: 150)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Some recordings are missing'), findsOneWidget);
     await expectLater(
       find.byType(Scaffold).first,
       matchesGoldenFile('share_missing_audio_error.png'),
@@ -323,9 +336,19 @@ class _FrozenMasterComparator extends LocalFileComparator {
   _FrozenMasterComparator(super.testFile);
   @override
   Future<List<int>> getGoldenBytes(Uri golden) async {
-    if (golden.path == 'review_screen.png' ||
-        golden.path == 'review_recording.png') {
-      final encoded = File.fromUri(basedir.resolve('${golden.path}.b64'));
+    final encoded = File.fromUri(basedir.resolve('${golden.path}.b64'));
+    final pieces =
+        encoded.parent
+            .listSync()
+            .whereType<File>()
+            .where((f) => f.path.startsWith('${encoded.path}.'))
+            .toList()
+          ..sort((a, b) => a.path.compareTo(b.path));
+    if (pieces.isNotEmpty)
+      return base64Decode(
+        pieces.map((f) => f.readAsStringSync().trim()).join(),
+      );
+    if (encoded.existsSync()) {
       return base64Decode(
         (await encoded.readAsString()).replaceAll(RegExp(r'\s'), ''),
       );
