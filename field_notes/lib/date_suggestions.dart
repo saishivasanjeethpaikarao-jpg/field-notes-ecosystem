@@ -49,18 +49,30 @@ const _weekdays = {
 };
 
 const _months = {
-  'jan': 1, 'january': 1,
-  'feb': 2, 'february': 2,
-  'mar': 3, 'march': 3,
-  'apr': 4, 'april': 4,
+  'jan': 1,
+  'january': 1,
+  'feb': 2,
+  'february': 2,
+  'mar': 3,
+  'march': 3,
+  'apr': 4,
+  'april': 4,
   'may': 5,
-  'jun': 6, 'june': 6,
-  'jul': 7, 'july': 7,
-  'aug': 8, 'august': 8,
-  'sep': 9, 'sept': 9, 'september': 9,
-  'oct': 10, 'october': 10,
-  'nov': 11, 'november': 11,
-  'dec': 12, 'december': 12,
+  'jun': 6,
+  'june': 6,
+  'jul': 7,
+  'july': 7,
+  'aug': 8,
+  'august': 8,
+  'sep': 9,
+  'sept': 9,
+  'september': 9,
+  'oct': 10,
+  'october': 10,
+  'nov': 11,
+  'november': 11,
+  'dec': 12,
+  'december': 12,
 };
 
 DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
@@ -79,16 +91,23 @@ List<DateSuggestion> findDateSuggestions(String text, DateTime recordedAt) {
   final out = <DateSuggestion>[];
   final seen = <String>{};
 
-  void add(DateTime date, bool hasTime, String snippet,
-      {bool isDeadline = false}) {
+  void add(
+    DateTime date,
+    bool hasTime,
+    String snippet, {
+    bool isDeadline = false,
+  }) {
     final key = '${date.toIso8601String()}|$hasTime|$isDeadline';
     if (seen.contains(key)) return;
     seen.add(key);
-    out.add(DateSuggestion(
+    out.add(
+      DateSuggestion(
         date: date,
         hasTime: hasTime,
         isDeadline: isDeadline,
-        snippet: snippet));
+        snippet: snippet,
+      ),
+    );
   }
 
   for (var sentence in sentences) {
@@ -133,11 +152,13 @@ List<DateSuggestion> findDateSuggestions(String text, DateTime recordedAt) {
     // Explicit dates: "12 Nov", "Nov 12", "12 November 2026", "12/11", "12-11-26".
     if (day == null) {
       final monthNames = _months.keys.join('|');
-      var m = RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+($monthNames)\\b(?:\\s+(\\d{4}))?')
-          .firstMatch(lower);
+      var m = RegExp(
+        '\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+($monthNames)\\b(?:\\s+(\\d{4}))?',
+      ).firstMatch(lower);
       if (m == null) {
-        m = RegExp('\\b($monthNames)\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:\\s*,?\\s*(\\d{4}))?')
-            .firstMatch(lower);
+        m = RegExp(
+          '\\b($monthNames)\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?:\\s*,?\\s*(\\d{4}))?',
+        ).firstMatch(lower);
         if (m != null) {
           final mon = _months[m.group(1)]!;
           final d = int.parse(m.group(2)!);
@@ -159,7 +180,9 @@ List<DateSuggestion> findDateSuggestions(String text, DateTime recordedAt) {
         final d = int.parse(numeric.group(1)!);
         final mon = int.parse(numeric.group(2)!);
         if (mon >= 1 && mon <= 12 && d >= 1 && d <= 31) {
-          var y = numeric.group(3) != null ? int.parse(numeric.group(3)!) : null;
+          var y = numeric.group(3) != null
+              ? int.parse(numeric.group(3)!)
+              : null;
           if (y != null && y < 100) y += 2000;
           day = _resolveExplicit(base, y, mon, d);
         }
@@ -186,16 +209,24 @@ List<DateSuggestion> findDateSuggestions(String text, DateTime recordedAt) {
         hasTime = true;
       }
     } else if (t24 != null) {
-      result = DateTime(day.year, day.month, day.day,
-          int.parse(t24.group(1)!), int.parse(t24.group(2)!));
+      result = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        int.parse(t24.group(1)!),
+        int.parse(t24.group(2)!),
+      );
       hasTime = true;
     }
     // "before Friday", "by 12 Nov", "until Monday" frame the date as a
     // deadline, not as the time of an event.
-    final isDeadline =
-        RegExp(r'\b(before|by|until|till)\b').hasMatch(lower);
-    add(result, hasTime, sentence.length > 140 ? '${sentence.substring(0, 140)}...' : sentence,
-        isDeadline: isDeadline);
+    final isDeadline = RegExp(r'\b(before|by|until|till)\b').hasMatch(lower);
+    add(
+      result,
+      hasTime,
+      sentence.length > 140 ? '${sentence.substring(0, 140)}...' : sentence,
+      isDeadline: isDeadline,
+    );
   }
   out.sort((a, b) => a.date.compareTo(b.date));
   return out;
