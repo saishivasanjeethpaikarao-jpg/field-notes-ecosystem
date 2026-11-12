@@ -85,6 +85,12 @@ jobs:
             unzip -p "$APK" "assets/flutter_assets/assets/fonts/$FONT" | cmp - "field_notes/assets/fonts/$FONT"
           done
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: field-notes-debug-apk
+          path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 30
+
       - name: Native Android PDF and launcher fixture
         timeout-minutes: 12
         working-directory: field_notes/android
@@ -129,10 +135,4 @@ jobs:
         with:
           name: field-notes-verification-evidence
           path: field_notes/build/verification-evidence/*
-          retention-days: 30
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: field-notes-debug-apk
-          path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 30
