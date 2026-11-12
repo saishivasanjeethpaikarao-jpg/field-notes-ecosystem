@@ -184,6 +184,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ListTile));
     await tester.pumpAndSettle();
+    // The recording card sits above the dates card; scroll it into view.
+    await tester.scrollUntilVisible(
+        find.textContaining('Mentioned as a deadline'), 120.0,
+        scrollable: find.byType(Scrollable).last);
+    await tester.pumpAndSettle();
     expect(find.textContaining('Mentioned as a deadline'), findsOneWidget);
   });
 
