@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:convert';
 import 'dart:ui' as ui;
 
 import 'package:clock/clock.dart';
@@ -8,21 +9,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:field_notes/main.dart';
 import 'package:field_notes/note.dart';
 
+import 'audio_playback_test.dart' show makeWavBytes;
+
 /// The record page renders today's date; pin the clock so goldens are
 /// deterministic (fixed to the day the masters were approved).
 void testGolden(String name, Future<void> Function(WidgetTester) body) =>
-    testWidgets(name,
-        (t) => withClock(Clock.fixed(DateTime(2026, 11, 11)), () => body(t)));
+    testWidgets(
+      name,
+      (t) => withClock(Clock.fixed(DateTime(2026, 11, 11)), () => body(t)),
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  // Frozen PNG masters are stored as base64 because the authenticated web
+  // upload endpoint rejected binary commits. This only changes storage:
+  // comparison still uses the same full-resolution, pixel-identical PNG.
+  goldenFileComparator = _FrozenMasterComparator(
+    (goldenFileComparator as LocalFileComparator).basedir.resolve(
+      'ui_golden_test.dart',
+    ),
+  );
 
   setUp(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
-      const MethodChannel('com.llfbandit.record/messages'),
-      (call) async => null,
-    );
+          const MethodChannel('com.llfbandit.record/messages'),
+          (call) async => null,
+        );
     // Real licensed fonts so the golden render shows readable labels/icons,
     // not the test placeholder font. Roboto + MaterialIcons ship with the
     // Flutter SDK (same fonts Android uses). Locate the SDK portably:
@@ -46,24 +59,34 @@ void main() {
         final fonts = '$c/bin/cache/artifacts/material_fonts';
         if (File('$fonts/Roboto-Regular.ttf').existsSync()) return fonts;
       }
-      throw StateError('Flutter SDK material_fonts not found from: $candidates');
+      throw StateError(
+        'Flutter SDK material_fonts not found from: $candidates',
+      );
     }
 
     final sdkFonts = findSdkFonts();
     final roboto = FontLoader('Roboto')
-      ..addFont(File('$sdkFonts/Roboto-Regular.ttf').readAsBytes().then((b) => b.buffer.asByteData()));
+      ..addFont(
+        File('$sdkFonts/Roboto-Regular.ttf')
+            .readAsBytes()
+            .then((b) => b.buffer.asByteData()),
+      );
     final icons = FontLoader('MaterialIcons')
-      ..addFont(File('$sdkFonts/MaterialIcons-Regular.otf').readAsBytes().then((b) => b.buffer.asByteData()));
+      ..addFont(
+        File('$sdkFonts/MaterialIcons-Regular.otf')
+            .readAsBytes()
+            .then((b) => b.buffer.asByteData()),
+      );
     await Future.wait([roboto.load(), icons.load()]);
   });
 
   // Same theme as the real app (buildFieldNotesTheme), with the SDK Roboto
   // font so goldens render readable text.
   Widget app(Widget home) => MaterialApp(
-        debugShowCheckedModeBanner: false, // same as the real app
-        theme: buildFieldNotesTheme(fontFamily: 'Roboto'),
-        home: home,
-      );
+    debugShowCheckedModeBanner: false, // same as the real app
+    theme: buildFieldNotesTheme(fontFamily: 'Roboto'),
+    home: home,
+  );
 
   void phoneView(WidgetTester tester) {
     tester.view.physicalSize = const Size(1080, 2400);
@@ -77,52 +100,66 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Tap to record a field visit'), findsOneWidget);
     await expectLater(
-        find.byType(NotesHomePage), matchesGoldenFile('home_screen.png'));
+      find.byType(NotesHomePage),
+      matchesGoldenFile('home_screen.png'),
+    );
   });
 
-  testGolden('recording without pocket mode shows the keep-screen-on warning',
-      (WidgetTester tester) async {
+  testGolden('recording without pocket mode shows the keep-screen-on warning', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
-    await tester.pumpWidget(app(const NotesHomePage(
-      debugNotes: [],
-      debugRecording: true,
-      debugPocketMode: false,
-    )));
+    await tester.pumpWidget(
+      app(
+        const NotesHomePage(
+          debugNotes: [],
+          debugRecording: true,
+          debugPocketMode: false,
+        ),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(
-        find.textContaining('Keep the screen on'), findsOneWidget);
-    await expectLater(find.byType(NotesHomePage),
-        matchesGoldenFile('recording_no_pocket.png'));
+    expect(find.textContaining('Keep the screen on'), findsOneWidget);
+    await expectLater(
+      find.byType(NotesHomePage),
+      matchesGoldenFile('recording_no_pocket.png'),
+    );
   });
 
-  testGolden('recovered note is labeled in the list',
-      (WidgetTester tester) async {
+  testGolden('recovered note is labeled in the list', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
     final notes = [
       Note(
-          id: 'r1',
-          createdAt: DateTime(2026, 11, 11, 8, 5),
-          type: 'Field Visit',
-          audioPath: '/tmp/recovered.m4a',
-          recovered: true),
+        id: 'r1',
+        createdAt: DateTime(2026, 11, 11, 8, 5),
+        type: 'Field Visit',
+        audioPath: '/tmp/recovered.m4a',
+        recovered: true,
+      ),
       Note(
-          id: 'n1',
-          createdAt: DateTime(2026, 11, 10, 16, 40),
-          type: 'Field Visit',
-          audioPath: '/tmp/normal.m4a',
-          durationSec: 185),
+        id: 'n1',
+        createdAt: DateTime(2026, 11, 10, 16, 40),
+        type: 'Field Visit',
+        audioPath: '/tmp/normal.m4a',
+        durationSec: 185,
+      ),
     ];
     await tester.pumpWidget(app(NotesHomePage(debugNotes: notes)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Recovered - 00:00'), findsOneWidget);
-    await expectLater(find.byType(NotesHomePage),
-        matchesGoldenFile('notes_list_recovered.png'));
+    await expectLater(
+      find.byType(NotesHomePage),
+      matchesGoldenFile('notes_list_recovered.png'),
+    );
   });
 
-  testGolden('settings page shows provider choice and model download',
-      (WidgetTester tester) async {
+  testGolden('settings page shows provider choice and model download', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
     await tester.pumpWidget(app(const NotesHomePage(debugNotes: [])));
     await tester.pumpAndSettle();
@@ -130,60 +167,69 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('On-device Whisper tiny'), findsOneWidget);
     expect(find.textContaining('On-device Whisper base'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('settings_sheet.png'));
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('settings_sheet.png'),
+    );
   });
 
-  testGolden('settings page shows the download control once a model is picked',
-      (WidgetTester tester) async {
-    phoneView(tester);
-    await tester.pumpWidget(app(const NotesHomePage(debugNotes: [])));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.settings_outlined));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('On-device Whisper tiny'));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('Download model'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('settings_sheet_selected.png'));
-  });
+  testGolden(
+    'settings page shows the download control once a model is picked',
+    (WidgetTester tester) async {
+      phoneView(tester);
+      await tester.pumpWidget(app(const NotesHomePage(debugNotes: [])));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('On-device Whisper tiny'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Download model'), findsOneWidget);
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('settings_sheet_selected.png'),
+      );
+    },
+  );
 
-  testGolden('note with transcript shows text preview',
-      (WidgetTester tester) async {
+  testGolden('note with transcript shows text preview', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
     final notes = [
       Note(
-          id: 't1',
-          createdAt: DateTime(2026, 11, 11, 17, 44),
-          type: 'Field Visit',
-          audioPath: '/tmp/rec_1.wav',
-          durationSec: 198,
-          transcript:
-              'The groundnut crop in the north plot shows leaf spot. We should spray before Friday and check irrigation.'),
+        id: 't1',
+        createdAt: DateTime(2026, 11, 11, 17, 44),
+        type: 'Field Visit',
+        audioPath: '/tmp/rec_1.wav',
+        durationSec: 198,
+        transcript: 'The groundnut crop in the north plot shows leaf spot. We should spray before Friday and check irrigation.',
+      ),
     ];
     await tester.pumpWidget(app(NotesHomePage(debugNotes: notes)));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
     expect(find.textContaining('leaf spot'), findsOneWidget);
-    await expectLater(find.byType(NotesHomePage),
-        matchesGoldenFile('note_with_transcript.png'));
+    await expectLater(
+      find.byType(NotesHomePage),
+      matchesGoldenFile('note_with_transcript.png'),
+    );
   });
 
-  testGolden('tapping a note opens the review screen with correction tools',
-      (WidgetTester tester) async {
+  testGolden('tapping a note opens the review screen with correction tools', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
     final notes = [
       Note(
-          id: 't2',
-          createdAt: DateTime(2026, 11, 11, 17, 44),
-          type: 'Field Visit',
-          audioPath: '/tmp/rec_2.wav',
-          durationSec: 198,
-          transcript:
-              'The groundnut crop in the north plot shows leaf spot. We should spray before Friday and check irrigation.',
-          originalTranscript:
-              'The groundnut crop in the north plot shows leaf spot. We should spray before friday and check irrigation.'),
+        id: 't2',
+        createdAt: DateTime(2026, 11, 11, 17, 44),
+        type: 'Field Visit',
+        audioPath: '/tmp/rec_2.wav',
+        durationSec: 198,
+        transcript: 'The groundnut crop in the north plot shows leaf spot. We should spray before Friday and check irrigation.',
+        originalTranscript: 'The groundnut crop in the north plot shows leaf spot. We should spray before friday and check irrigation.',
+      ),
     ];
     await tester.pumpWidget(app(NotesHomePage(debugNotes: notes)));
     await tester.pumpAndSettle();
@@ -192,22 +238,68 @@ void main() {
     await tester.tap(find.byType(ListTile));
     await tester.pumpAndSettle();
     expect(find.text('Review note'), findsOneWidget);
+    // The recording card sits above the correction tools; scroll to them.
+    await tester.scrollUntilVisible(
+      find.textContaining('Dates mentioned'),
+      120.0,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.pumpAndSettle();
     expect(find.textContaining('Edited - original kept'), findsOneWidget);
     expect(find.textContaining('Dates mentioned'), findsOneWidget);
-    await expectLater(find.byType(MaterialApp),
-        matchesGoldenFile('review_screen.png'));
+    // Back to the top so the golden shows the recording card.
+    await tester.drag(find.byType(ListView).first, const Offset(0, 800));
+    await tester.pumpAndSettle();
+    expect(find.text('Recording'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('review_screen.png'),
+    );
   });
 
-  testGolden('sharing a note whose audio was deleted shows an error',
-      (WidgetTester tester) async {
+  testGolden('recorded audio review has visible play share and save controls', (
+    tester,
+  ) async {
+    phoneView(tester);
+    final dir = Directory.systemTemp.createTempSync('fn_review_golden');
+    final audio = File('${dir.path}/rec.wav')
+      ..writeAsBytesSync(makeWavBytes(seconds: 13));
+    final note = Note(
+      id: 'audio-review',
+      createdAt: DateTime(2026, 11, 12, 12, 19),
+      type: 'Field Visit',
+      audioPath: audio.path,
+      durationSec: 13,
+    );
+    await tester.pumpWidget(app(NotesHomePage(debugNotes: [note])));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile));
+    await tester.pumpAndSettle();
+    expect(find.text('Play'), findsOneWidget);
+    expect(find.text('Share'), findsOneWidget);
+    expect(find.text('Save audio'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('review_recording.png'),
+    );
+    await tester.pumpWidget(const SizedBox());
+    dir.deleteSync(recursive: true);
+  });
+
+  testGolden('sharing a note whose audio was deleted shows an error', (
+    WidgetTester tester,
+  ) async {
     phoneView(tester);
     final notes = [
       Note(
-          id: 'n9',
-          createdAt: DateTime(2026, 11, 11, 9, 0),
-          type: 'Field Visit',
-          audioPath: '/tmp/definitely_deleted.m4a',
-          durationSec: 60),
+        id: 'n9',
+        createdAt: DateTime(2026, 11, 11, 9, 0),
+        type: 'Field Visit',
+        audioPath: '/tmp/definitely_deleted.m4a',
+        durationSec: 60,
+      ),
     ];
     await tester.pumpWidget(app(NotesHomePage(debugNotes: notes)));
     await tester.pumpAndSettle();
@@ -216,9 +308,28 @@ void main() {
     await tester.tap(find.byIcon(Icons.ios_share));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.textContaining('audio file for this note is missing'),
-        findsOneWidget);
-    await expectLater(find.byType(Scaffold).first,
-        matchesGoldenFile('share_missing_audio_error.png'));
+    expect(
+      find.textContaining('audio file for this note is missing'),
+      findsOneWidget,
+    );
+    await expectLater(
+      find.byType(Scaffold).first,
+      matchesGoldenFile('share_missing_audio_error.png'),
+    );
   });
+}
+
+class _FrozenMasterComparator extends LocalFileComparator {
+  _FrozenMasterComparator(super.testFile);
+  @override
+  Future<List<int>> getGoldenBytes(Uri golden) async {
+    if (golden.path == 'review_screen.png' ||
+        golden.path == 'review_recording.png') {
+      final encoded = File.fromUri(basedir.resolve('${golden.path}.b64'));
+      return base64Decode(
+        (await encoded.readAsString()).replaceAll(RegExp(r'\s'), ''),
+      );
+    }
+    return super.getGoldenBytes(golden);
+  }
 }
