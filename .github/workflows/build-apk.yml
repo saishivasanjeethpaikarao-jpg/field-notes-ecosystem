@@ -8,7 +8,7 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
@@ -19,6 +19,17 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Restore bundled licensed fonts
+        run: |
+          python3 - <<'PYFONT'
+          import base64, pathlib
+          d=pathlib.Path('field_notes/assets/fonts')
+          for name in ['NotoSans-Regular.ttf','NotoSansTelugu-Regular.ttf','NotoSansDevanagari-Regular.ttf']:
+              pieces=sorted(d.glob(name+'.b64.*'))
+              assert pieces, 'Missing font source: '+name
+              (d/name).write_bytes(base64.b64decode(''.join(p.read_text().strip() for p in pieces), validate=True))
+          PYFONT
+
       - name: Dependencies
         working-directory: field_notes
         run: flutter pub get
@@ -27,6 +38,10 @@ jobs:
       - name: Tests
         working-directory: field_notes
         run: flutter test
+
+      - name: Worker security and device tests
+        working-directory: worker
+        run: node --test test/
 
       # Debug APK installs alongside the old v1.2.0 app (different package id
       # ai.arena.fieldnotes). Signing: shared debug keystore comes from the
@@ -51,11 +66,69 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='9' versionName='1.8.0'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='10' versionName='1.9.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
           test "$CERT" = '9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f'
+
+      - name: Verify actual packaged launcher resources
+        run: |
+          set -euo pipefail
+          APK=field_notes/build/app/outputs/flutter-apk/app-debug.apk
+          BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$BT/aapt" list "$APK" | tee /tmp/apk-files.txt
+          grep -q 'res/drawable/field_notes_icon.xml' /tmp/apk-files.txt
+          grep -q 'res/drawable/field_notes_foreground.xml' /tmp/apk-files.txt
+          "$BT/aapt" dump resources "$APK" | grep 'mipmap/field_notes'
+          for FONT in NotoSans-Regular.ttf NotoSansTelugu-Regular.ttf NotoSansDevanagari-Regular.ttf; do
+            unzip -p "$APK" "assets/flutter_assets/assets/fonts/$FONT" | cmp - "field_notes/assets/fonts/$FONT"
+          done
+
+      - name: Native Android PDF and launcher fixture
+        timeout-minutes: 12
+        working-directory: field_notes/android
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || { echo 'No KVM available; native verification blocked'; exit 1; }
+          sudo chmod a+rw /dev/kvm
+          test -r /dev/kvm && test -w /dev/kvm
+          ./gradlew :pdfcheck:assembleDebug :pdfcheck:assembleDebugAndroidTest --no-daemon
+          yes | sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/emulator-install.txt 2>&1 || { cat /tmp/emulator-install.txt; test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"; }
+          echo no | avdmanager create avd --force --name fncheck --package 'system-images;android-35;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd fncheck -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > /tmp/fn-emulator.log 2>&1 &
+          EMULATOR_PID=$!
+          trap 'adb emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
+          timeout 360s adb wait-for-device
+          BOOTED=false
+          for i in $(seq 1 120); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOTED=true; break; fi
+            sleep 2
+          done
+          test "$BOOTED" = true || { cat /tmp/fn-emulator.log; exit 1; }
+          adb install -r ../build/pdfcheck/outputs/apk/debug/pdfcheck-debug.apk
+          adb install -r ../build/pdfcheck/outputs/apk/androidTest/debug/pdfcheck-debug-androidTest.apk
+          timeout 120s adb shell am instrument -w ai.arena.fieldnotes.pdfcheck.test/android.test.InstrumentationTestRunner | tee /tmp/native-test.txt
+          grep -q 'OK (1 test)' /tmp/native-test.txt
+          mkdir -p ../build/verification-evidence
+          for NAME in native-mixed.pdf native-mixed.png native-launcher.png native-long.pdf; do
+            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat "files/$NAME" > "../build/verification-evidence/$NAME"
+            test -s "../build/verification-evidence/$NAME"
+          done
+          # Synthetic fixture only. This permits direct inspection of the actual
+          # native PDF/pixels through private CI logs without credential extraction.
+          python3 - <<'PYEVIDENCE'
+          import base64,pathlib
+          d=pathlib.Path('../build/verification-evidence')
+          for name in ['native-mixed.pdf','native-mixed.png','native-launcher.png']:
+              print('FIELD_NOTES_EVIDENCE_'+name.replace('.','_')+'='+base64.b64encode((d/name).read_bytes()).decode())
+          PYEVIDENCE
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: field-notes-verification-evidence
+          path: field_notes/build/verification-evidence/*
+          retention-days: 30
 
       - uses: actions/upload-artifact@v4
         with:
