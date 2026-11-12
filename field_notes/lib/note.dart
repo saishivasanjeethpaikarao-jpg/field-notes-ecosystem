@@ -95,13 +95,15 @@ bool audioAvailable(Note n) {
 }
 
 class NoteStore {
-  NoteStore({Directory? dir}) : _dir = dir;
+  NoteStore({Directory? dir, this.fileName = 'notes.json'}) : _dir = dir;
+  final String fileName;
+  Future<void> _saveTail = Future.value();
 
   final Directory? _dir;
 
   Future<File> _file() async {
     final dir = _dir ?? await getApplicationDocumentsDirectory();
-    return File('${dir.path}/notes.json');
+    return File('${dir.path}/$fileName');
   }
 
   Future<List<Note>> load() async {
@@ -117,10 +119,15 @@ class NoteStore {
 
   /// Atomic write: a crash mid-write leaves the previous notes.json intact.
   /// Throws when saving fails so the caller can tell the user.
-  Future<void> save(List<Note> notes) async {
-    final f = await _file();
-    final tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(jsonEncode(notes.map((n) => n.toJson()).toList()));
-    await tmp.rename(f.path);
+  Future<void> save(List<Note> notes) {
+    final snapshot = jsonEncode(notes.map((n) => n.toJson()).toList());
+    final work = _saveTail.catchError((Object _) {}).then((_) async {
+      final f = await _file();
+      final tmp = File('${f.path}.tmp');
+      await tmp.writeAsString(snapshot, flush: true);
+      await tmp.rename(f.path);
+    });
+    _saveTail = work;
+    return work;
   }
 }
