@@ -620,3 +620,66 @@ test('revoke: revoked phone token stops working immediately', async () => {
   const after = await worker.fetch(req('/v1/transcribe', { token }), env);
   assert.equal(after.status, 401);
 });
+
+
+const installSecret = 'a'.repeat(64);
+async function deviceCall(env, path, body = {}, admin = false) {
+  return worker.fetch(req(path, { body: JSON.stringify(body), token: admin ? env.ADMIN_TOKEN : undefined }), env);
+}
+test('device request is closed until owner approval, no AI or plaintext stored', async () => {
+  const env = makeEnv({ ADMIN_TOKEN: 'fixture-admin' });
+  const pending = await deviceCall(env, '/v1/device/request', {secret: installSecret, label: '<img src=x onerror=alert(1)>'});
+  assert.equal((await pending.json()).status, 'pending');
+  assert.equal((await worker.fetch(req('/v1/transcribe', {token: installSecret}), env)).status, 401);
+  assert.equal(env.calls.length, 0);
+  const state = JSON.stringify([...env.JOB_COORDINATOR._storage._map]);
+  assert.equal(state.includes(installSecret), false);
+  const list = await deviceCall(env, '/v1/admin/devices', {}, true);
+  const data = await list.json();
+  assert.equal(data.devices.length, 1);
+  const approval = await deviceCall(env, '/v1/admin/device', {id:data.devices[0].id, action:'approve'}, true);
+  assert.equal((await approval.json()).status, 'approved');
+  assert.equal((await (await deviceCall(env, '/v1/device/status', {secret:installSecret})).json()).status, 'approved');
+  // Idempotent request preserves approval; proof remains per-install and unshared.
+  assert.equal((await (await deviceCall(env, '/v1/device/request', {secret:installSecret})).json()).status, 'approved');
+  await deviceCall(env, '/v1/admin/device', {id:data.devices[0].id, action:'revoke'}, true);
+  assert.equal((await worker.fetch(req('/v1/transcribe', {token:installSecret}), env)).status, 401);
+  assert.equal((await (await deviceCall(env, '/v1/device/status', {secret:installSecret})).json()).status, 'revoked');
+});
+test('device approval cannot be called by ordinary APK holder or forged origin', async () => {
+  const env = makeEnv({ ADMIN_TOKEN:'fixture-admin' });
+  assert.equal((await deviceCall(env, '/v1/admin/devices')).status,404);
+  assert.equal((await deviceCall(env, '/v1/admin/device', {action:'approve'})).status,404);
+  assert.equal((await deviceCall(env, '/v1/device/request', {secret:'short'})).status,400);
+  assert.equal((await deviceCall(env, '/v1/device/request', null)).status,400);
+  assert.equal((await deviceCall(env, '/v1/device/request', [])).status,400);
+  assert.equal((await deviceCall(env, '/v1/device/request', {secret:installSecret, label:'x'.repeat(3000)})).status,400);
+  const page = await worker.fetch(req('/manage', {method:'GET'}), env);
+  assert.equal(page.headers.get('cache-control'),'no-store');
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  const html = await page.text();
+  assert.equal(html.includes('fixture-admin'),false);
+  assert.match(html,/textContent=dev.label/);
+  assert.equal(html.includes('localStorage'),false);
+  const options = await worker.fetch(req('/v1/admin/device',{method:'OPTIONS'}),env);
+  assert.equal(options.headers.get('Access-Control-Allow-Origin'),null);
+  assert.equal(env.calls.length,0);
+});
+test('device capacity is bounded, approval is exact selected device only', async () => {
+  const env = makeEnv({ ADMIN_TOKEN:'fixture-admin' });
+  for (let i=0;i<6;i++) await deviceCall(env,'/v1/device/request',{secret:i.toString(16).padStart(64,'0'), label:'Fixture phone '+i});
+  const d = await (await deviceCall(env,'/v1/admin/devices',{},true)).json();
+  for(let i=0;i<5;i++) assert.equal((await (await deviceCall(env,'/v1/admin/device',{id:d.devices[i].id,action:'approve'},true)).json()).status,'approved');
+  assert.equal((await (await deviceCall(env,'/v1/admin/device',{id:d.devices[5].id,action:'approve'},true)).json()).status,'capacity');
+  assert.equal((await (await deviceCall(env,'/v1/device/status',{secret:'5'.padStart(64,'0')})).json()).status,'pending');
+});
+test('device terminal states survive subsequent requests and revoked credentials stay disabled', async () => {
+  const env=makeEnv({ADMIN_TOKEN:'fixture-admin'});
+  await deviceCall(env,'/v1/device/request',{secret:installSecret});
+  const d=await (await deviceCall(env,'/v1/admin/devices',{},true)).json();
+  await deviceCall(env,'/v1/admin/device',{id:d.devices[0].id,action:'approve'},true);
+  await deviceCall(env,'/v1/admin/device',{id:d.devices[0].id,action:'revoke'},true);
+  await deviceCall(env,'/v1/device/request',{secret:'b'.repeat(64)});
+  assert.equal((await (await deviceCall(env,'/v1/device/status',{secret:installSecret})).json()).status,'revoked');
+  assert.equal((await worker.fetch(req('/v1/transcribe',{token:installSecret}),env)).status,401);
+});
