@@ -92,7 +92,7 @@ void main() {
       await File('assets/fonts/NotoSansTelugu-Regular.ttf').readAsBytes(),
     );
     // Preserve an actual file from this exact code for native Word/PDF inspection.
-    final evidence = Directory('/downloads/field-notes-v19-export-evidence');
+    final evidence = Directory('${Directory.systemTemp.path}/field-notes-v19-export-evidence');
     evidence.createSync(recursive: true);
     await File('${evidence.path}/mixed-script.docx').writeAsBytes(bytes);
     await File('${evidence.path}/mixed-script.txt')
