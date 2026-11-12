@@ -3,6 +3,9 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
+    useLibrary("android.test.runner")
+    useLibrary("android.test.base")
+    useLibrary("android.test.mock")
     namespace = "ai.arena.fieldnotes.pdfcheck"
     compileSdk = 36
     defaultConfig {
