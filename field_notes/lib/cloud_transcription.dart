@@ -33,13 +33,16 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
   /// under this id (durable, server-side idempotency key).
   String noteId = '';
 
-
   final HttpClient Function() _clientFactory;
 
   /// Injectable HTTP layer so tests never touch the network.
   static Future<TranscriptResult> Function(
-      Uri url, String token, String noteId, List<int> audioBytes)?
-      debugPostOverride;
+    Uri url,
+    String token,
+    String noteId,
+    List<int> audioBytes,
+  )?
+  debugPostOverride;
 
   static const maxAudioBytes = 25 * 1024 * 1024; // matches the Worker cap
 
@@ -82,7 +85,10 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
     try {
       final req = await client.postUrl(url);
       req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
-      req.headers.set(HttpHeaders.contentTypeHeader, 'application/octet-stream');
+      req.headers.set(
+        HttpHeaders.contentTypeHeader,
+        'application/octet-stream',
+      );
       if (noteId.isNotEmpty) req.headers.set('X-Note-Id', noteId);
       // Duration is deliberately NOT sent: the Worker derives it from the
       // actual audio bytes, so client-reported numbers are never trusted
@@ -120,7 +126,8 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
       return TranscriptResult(
         status: TranscriptionStatus.failed,
         providerId: 'cloud',
-        error: 'Unexpected answer from the transcription service ($statusCode).',
+        error:
+            'Unexpected answer from the transcription service ($statusCode).',
       );
     }
     final status = j['status'] as String? ?? 'failed';
@@ -130,6 +137,8 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
         providerId: 'cloud',
         text: j['text'] as String? ?? '',
         summary: j['summary'] as String? ?? '',
+        speakersSeparated: j['speakers'] is bool ? j['speakers'] as bool : null,
+        engine: j['engine'] as String? ?? '',
       );
     }
     if (statusCode == 202 || status == 'pending') {
@@ -141,7 +150,8 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
     return TranscriptResult(
       status: TranscriptionStatus.failed,
       providerId: 'cloud',
-      error: j['error'] as String? ??
+      error:
+          j['error'] as String? ??
           'Cloud transcription failed ($statusCode). The app will retry.',
     );
   }
