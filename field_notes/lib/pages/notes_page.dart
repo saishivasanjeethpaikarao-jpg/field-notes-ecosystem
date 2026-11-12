@@ -19,6 +19,8 @@ class NotesPage extends StatefulWidget {
     required this.onTranscribe,
     required this.onImport,
     required this.onExport,
+    this.onDelete,
+    this.onTrash,
   });
 
   final List<Note> notes;
@@ -33,6 +35,8 @@ class NotesPage extends StatefulWidget {
   final void Function(Note) onTranscribe;
   final VoidCallback onImport;
   final VoidCallback onExport;
+  final void Function(Note)? onDelete;
+  final VoidCallback? onTrash;
 
   @override
   State<NotesPage> createState() => _NotesPageState();
@@ -45,11 +49,16 @@ class _NotesPageState extends State<NotesPage> {
     if (_query.trim().isEmpty) return widget.notes;
     final q = _query.trim().toLowerCase();
     return widget.notes
-        .where((n) =>
-            n.transcript.toLowerCase().contains(q) ||
-            n.details.toLowerCase().contains(q) ||
-            n.type.toLowerCase().contains(q) ||
-            DateFormat('d MMM yyyy').format(n.createdAt).toLowerCase().contains(q))
+        .where(
+          (n) =>
+              n.transcript.toLowerCase().contains(q) ||
+              n.details.toLowerCase().contains(q) ||
+              n.type.toLowerCase().contains(q) ||
+              DateFormat('d MMM yyyy')
+                  .format(n.createdAt)
+                  .toLowerCase()
+                  .contains(q),
+        )
         .toList();
   }
 
@@ -67,7 +76,8 @@ class _NotesPageState extends State<NotesPage> {
 
   Widget _buildNoteTile(BuildContext context, Note n) {
     final processing = widget.transcribingNoteId == n.id;
-    final canTranscribe = widget.providerId != 'none' &&
+    final canTranscribe =
+        widget.providerId != 'none' &&
         n.audioPath.toLowerCase().endsWith('.wav') &&
         n.transcript.isEmpty;
     return Card(
@@ -77,8 +87,8 @@ class _NotesPageState extends State<NotesPage> {
           processing
               ? Icons.hourglass_top
               : n.transcript.isEmpty
-                  ? Icons.mic
-                  : Icons.text_snippet_outlined,
+              ? Icons.mic
+              : Icons.text_snippet_outlined,
           color: Theme.of(context).colorScheme.primary,
         ),
         title: Text(_titleFor(n), maxLines: 1, overflow: TextOverflow.ellipsis),
@@ -86,26 +96,34 @@ class _NotesPageState extends State<NotesPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-                '${n.recovered ? 'Recovered - ' : ''}${n.isEdited ? 'Edited - ' : ''}${n.reviewed ? 'Reviewed - ' : ''}${formatDuration(n.durationSec)}${n.transcript.isEmpty ? ' - audio only' : ''} - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis),
+              '${n.recovered ? 'Recovered - ' : ''}${n.isEdited ? 'Edited - ' : ''}${n.reviewed ? 'Reviewed - ' : ''}${formatDuration(n.durationSec)}${n.transcript.isEmpty ? ' - audio only' : ''} - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             if (n.transcript.isNotEmpty)
-              Text(n.transcript,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12)),
+              Text(
+                n.transcript,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 12),
+              ),
             if (processing)
-              const Text('Transcribing on this phone...',
-                  style: TextStyle(fontSize: 12)),
+              const Text(
+                'Transcribing on this phone...',
+                style: TextStyle(fontSize: 12),
+              ),
             if (!processing && widget.cloudStates[n.id] == 'pending')
-              const Text('Sent for transcription - waiting for the result',
-                  style: TextStyle(fontSize: 12)),
+              const Text(
+                'Sent for transcription - waiting for the result',
+                style: TextStyle(fontSize: 12),
+              ),
             if (!processing &&
                 widget.cloudStates[n.id] != null &&
                 widget.cloudStates[n.id] != 'pending')
               const Text(
-                  'Transcription did not finish - the app will retry',
-                  style: TextStyle(fontSize: 12, color: Colors.red)),
+                'Transcription did not finish - the app will retry',
+                style: TextStyle(fontSize: 12, color: Colors.red),
+              ),
           ],
         ),
         onTap: () => widget.onOpenReview(n),
@@ -116,9 +134,10 @@ class _NotesPageState extends State<NotesPage> {
               const Padding(
                 padding: EdgeInsets.only(right: 8),
                 child: SizedBox(
-                    width: 20,
-                    height: 20,
-                    child: CircularProgressIndicator(strokeWidth: 2)),
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
               )
             else if (canTranscribe)
               IconButton(
@@ -126,9 +145,15 @@ class _NotesPageState extends State<NotesPage> {
                 tooltip: 'Transcribe on this phone',
                 onPressed: () => widget.onTranscribe(n),
               ),
+            if (widget.onDelete != null)
+              IconButton(
+                icon: const Icon(Icons.delete_outline),
+                tooltip: 'Delete note',
+                onPressed: () => widget.onDelete!(n),
+              ),
             IconButton(
               icon: const Icon(Icons.ios_share),
-              tooltip: 'Share audio and text',
+              tooltip: 'Export or share note',
               onPressed: () => widget.onShare(n),
             ),
           ],
@@ -144,14 +169,22 @@ class _NotesPageState extends State<NotesPage> {
       appBar: AppBar(
         title: const Text('Notes'),
         actions: [
+          if (widget.onTrash != null)
+            IconButton(
+              icon: const Icon(Icons.delete_outline),
+              tooltip: 'Recently deleted',
+              onPressed: widget.onTrash,
+            ),
           IconButton(
-              icon: const Icon(Icons.file_upload_outlined),
-              tooltip: 'Import notes',
-              onPressed: widget.onImport),
+            icon: const Icon(Icons.file_upload_outlined),
+            tooltip: 'Import notes',
+            onPressed: widget.onImport,
+          ),
           IconButton(
-              icon: const Icon(Icons.file_download_outlined),
-              tooltip: 'Export notes',
-              onPressed: widget.onExport),
+            icon: const Icon(Icons.file_download_outlined),
+            tooltip: 'Export notes',
+            onPressed: widget.onExport,
+          ),
         ],
       ),
       body: Column(
@@ -172,17 +205,23 @@ class _NotesPageState extends State<NotesPage> {
           Expanded(
             child: widget.notes.isEmpty
                 ? const Center(
-                    child: Text('No notes yet. Record your first field visit.',
-                        style: TextStyle(fontSize: 16)))
+                    child: Text(
+                      'No notes yet. Record your first field visit.',
+                      style: TextStyle(fontSize: 16),
+                    ),
+                  )
                 : visible.isEmpty
-                    ? const Center(
-                        child: Text('No notes match your search.',
-                            style: TextStyle(fontSize: 16)))
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(vertical: 8),
-                        itemCount: visible.length,
-                        itemBuilder: (c, i) => _buildNoteTile(c, visible[i]),
-                      ),
+                ? const Center(
+                    child: Text(
+                      'No notes match your search.',
+                      style: TextStyle(fontSize: 16),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    itemCount: visible.length,
+                    itemBuilder: (c, i) => _buildNoteTile(c, visible[i]),
+                  ),
           ),
         ],
       ),
