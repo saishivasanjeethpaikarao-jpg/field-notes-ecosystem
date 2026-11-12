@@ -41,29 +41,25 @@ class WhisperModel {
 const whisperTiny = WhisperModel(
   id: 'whisper-tiny',
   displayName: 'Whisper tiny (111 MB)',
-  url:
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2',
+  url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.tar.bz2',
   downloadBytes: 116204861,
   dirName: 'sherpa-onnx-whisper-tiny',
   encoderFile: 'tiny-encoder.onnx',
   decoderFile: 'tiny-decoder.onnx',
   tokensFile: 'tiny-tokens.txt',
-  qualityNote:
-      'Fastest, roughest. Fine for clear speech; may stumble on names. 111 MB to download, about 150 MB once installed.',
+  qualityNote: 'Fastest, roughest. Fine for clear speech; may stumble on names. 111 MB to download, about 150 MB once installed.',
 );
 
 const whisperBase = WhisperModel(
   id: 'whisper-base',
   displayName: 'Whisper base (198 MB)',
-  url:
-      'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2',
+  url: 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2',
   downloadBytes: 207557382,
   dirName: 'sherpa-onnx-whisper-base',
   encoderFile: 'base-encoder.onnx',
   decoderFile: 'base-decoder.onnx',
   tokensFile: 'base-tokens.txt',
-  qualityNote:
-      'Bigger and slower. Try this if tiny makes too many mistakes. 198 MB to download, about 290 MB once installed.',
+  qualityNote: 'Bigger and slower. Try this if tiny makes too many mistakes. 198 MB to download, about 290 MB once installed.',
 );
 
 const whisperModelCatalog = [whisperTiny, whisperBase];
@@ -98,8 +94,10 @@ class WhisperModelManager {
   /// Downloads and extracts a model. Only the fp32 encoder/decoder and
   /// tokens named on the model are kept; the rest of the archive is
   /// skipped. [onProgress] gets 0..1 during the download.
-  Future<void> download(WhisperModel m,
-      {void Function(double progress)? onProgress}) async {
+  Future<void> download(
+    WhisperModel m, {
+    void Function(double progress)? onProgress,
+  }) async {
     final root = await _root();
     final tarPath = '${root.path}/${m.dirName}.tar.bz2';
     final tarFile = File(tarPath);
@@ -113,7 +111,9 @@ class WhisperModelManager {
       }
       final sink = tarFile.openWrite();
       var received = 0;
-      final total = resp.contentLength > 0 ? resp.contentLength : m.downloadBytes;
+      final total = resp.contentLength > 0
+          ? resp.contentLength
+          : m.downloadBytes;
       await for (final chunk in resp) {
         sink.add(chunk);
         received += chunk.length;
@@ -139,8 +139,11 @@ class WhisperModelManager {
 
 /// Extracts only the files the recognizer needs from a whisper tar.bz2.
 /// Exposed for tests.
-Future<void> extractModelArchive(WhisperModel m, File tarFile,
-    {Directory? baseDir}) async {
+Future<void> extractModelArchive(
+  WhisperModel m,
+  File tarFile, {
+  Directory? baseDir,
+}) async {
   final compressed = await tarFile.readAsBytes();
   final tarBytes = BZip2Decoder().decodeBytes(compressed);
   final archive = TarDecoder().decodeBytes(tarBytes);
