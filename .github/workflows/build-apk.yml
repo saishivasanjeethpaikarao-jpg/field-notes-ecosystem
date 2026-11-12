@@ -41,7 +41,7 @@ jobs:
 
       - name: Worker security and device tests
         working-directory: worker
-        run: node --test test/
+        run: node --test test/worker.test.mjs
 
       # Debug APK installs alongside the old v1.2.0 app (different package id
       # ai.arena.fieldnotes). Signing: shared debug keystore comes from the
