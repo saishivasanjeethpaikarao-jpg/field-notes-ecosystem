@@ -27,6 +27,8 @@ class Note {
   /// review screen - the full transcript is always kept verbatim. Empty
   /// when no summary exists yet.
   String summary;
+  bool? speakersSeparated;
+  String transcriptionEngine;
   bool reviewed;
   bool recovered; // true when rebuilt from an interrupted recording
 
@@ -40,6 +42,8 @@ class Note {
     this.originalTranscript = '',
     this.details = '',
     this.summary = '',
+    this.speakersSeparated,
+    this.transcriptionEngine = '',
     this.reviewed = false,
     this.recovered = false,
   });
@@ -50,32 +54,36 @@ class Note {
       originalTranscript.isNotEmpty && transcript != originalTranscript;
 
   Map<String, dynamic> toJson() => {
-        'id': id,
-        'createdAt': createdAt.toIso8601String(),
-        'type': type,
-        'audioPath': audioPath,
-        'durationSec': durationSec,
-        'transcript': transcript,
-        'originalTranscript': originalTranscript,
-        'details': details,
-        'summary': summary,
-        'reviewed': reviewed,
-        'recovered': recovered,
-      };
+    'id': id,
+    'createdAt': createdAt.toIso8601String(),
+    'type': type,
+    'audioPath': audioPath,
+    'durationSec': durationSec,
+    'transcript': transcript,
+    'originalTranscript': originalTranscript,
+    'details': details,
+    'summary': summary,
+    'speakersSeparated': speakersSeparated,
+    'transcriptionEngine': transcriptionEngine,
+    'reviewed': reviewed,
+    'recovered': recovered,
+  };
 
   static Note fromJson(Map<String, dynamic> j) => Note(
-        id: j['id'] as String,
-        createdAt: DateTime.parse(j['createdAt'] as String),
-        type: j['type'] as String? ?? 'Field Visit',
-        audioPath: j['audioPath'] as String? ?? '',
-        durationSec: (j['durationSec'] as num?)?.toInt() ?? 0,
-        transcript: j['transcript'] as String? ?? '',
-        originalTranscript: j['originalTranscript'] as String? ?? '',
-        details: j['details'] as String? ?? '',
-        summary: j['summary'] as String? ?? '',
-        reviewed: j['reviewed'] as bool? ?? false,
-        recovered: j['recovered'] as bool? ?? false,
-      );
+    id: j['id'] as String,
+    createdAt: DateTime.parse(j['createdAt'] as String),
+    type: j['type'] as String? ?? 'Field Visit',
+    audioPath: j['audioPath'] as String? ?? '',
+    durationSec: (j['durationSec'] as num?)?.toInt() ?? 0,
+    transcript: j['transcript'] as String? ?? '',
+    originalTranscript: j['originalTranscript'] as String? ?? '',
+    details: j['details'] as String? ?? '',
+    summary: j['summary'] as String? ?? '',
+    speakersSeparated: j['speakersSeparated'] as bool?,
+    transcriptionEngine: j['transcriptionEngine'] as String? ?? '',
+    reviewed: j['reviewed'] as bool? ?? false,
+    recovered: j['recovered'] as bool? ?? false,
+  );
 }
 
 /// True when the note's audio file is still on disk. Sharing without this
