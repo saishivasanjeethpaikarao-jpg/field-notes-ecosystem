@@ -36,6 +36,8 @@ class ReviewScreen extends StatefulWidget {
 
   /// Tests set this so no platform audio channel is touched.
   final bool debugDisablePlayback;
+  final VoidCallback? onExport;
+  final Future<bool> Function()? onDelete;
 
   const ReviewScreen({
     super.key,
@@ -47,6 +49,8 @@ class ReviewScreen extends StatefulWidget {
     this.onShareAudio,
     this.onSaveCopyAudio,
     this.debugDisablePlayback = false,
+    this.onExport,
+    this.onDelete,
   });
 
   @override
@@ -57,6 +61,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
   late final TextEditingController _transcriptCtrl;
   late final TextEditingController _detailsCtrl;
   bool _busy = false;
+  bool _allowClose = false;
   late String _loadedTranscript;
   late String _loadedDetails;
   bool _showOriginal = false;
@@ -123,17 +128,71 @@ class _ReviewScreenState extends State<ReviewScreen> {
       _transcriptCtrl.text.trim() != _loadedTranscript ||
       _detailsCtrl.text.trim() != _loadedDetails;
 
-  Future<void> _saveAndClose() async {
-    // Do not erase a transcript that arrived from a queued job while this
-    // review was open. Only overwrite fields the user actually edited.
-    if (_transcriptCtrl.text.trim() != _loadedTranscript) {
+  Future<bool> _persistEdits() async {
+    final previousTranscript = widget.note.transcript;
+    final previousDetails = widget.note.details;
+    final previousReviewed = widget.note.reviewed;
+    if (_transcriptCtrl.text.trim() != _loadedTranscript)
       widget.note.transcript = _transcriptCtrl.text.trim();
-    }
-    if (_detailsCtrl.text.trim() != _loadedDetails) {
+    if (_detailsCtrl.text.trim() != _loadedDetails)
       widget.note.details = _detailsCtrl.text.trim();
-    }
     widget.note.reviewed = true;
-    await widget.onSaved();
+    try {
+      await widget.onSaved();
+      if (mounted)
+        setState(() {
+          _loadedTranscript = _transcriptCtrl.text.trim();
+          _loadedDetails = _detailsCtrl.text.trim();
+        });
+      return true;
+    } catch (_) {
+      widget.note.transcript = previousTranscript;
+      widget.note.details = previousDetails;
+      widget.note.reviewed = previousReviewed;
+      _snack('Could not save. Your edits are still here; try again.');
+      return false;
+    }
+  }
+
+  Future<void> _saveAndClose() async {
+    if (!await _persistEdits() || !mounted) return;
+    setState(() => _allowClose = true);
+    await WidgetsBinding.instance.endOfFrame;
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  Future<void> _exportSaved(VoidCallback? action) async {
+    if (action == null) return;
+    if (_dirty) {
+      final save = await showDialog<bool>(
+        context: context,
+        builder: (dialog) => AlertDialog(
+          title: const Text('Save edits before sharing?'),
+          content: const Text(
+            'This export includes the note\'s saved transcript and details. Save your current changes first?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, false),
+              child: const Text('Keep editing'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Save and continue'),
+            ),
+          ],
+        ),
+      );
+      if (save != true || !await _persistEdits() || !mounted) return;
+    }
+    action();
+  }
+
+  Future<void> _delete() async {
+    if (widget.onDelete == null || !await widget.onDelete!() || !mounted)
+      return;
+    setState(() => _allowClose = true);
+    await WidgetsBinding.instance.endOfFrame;
     if (mounted) Navigator.of(context).pop();
   }
 
@@ -157,7 +216,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
         ],
       ),
     );
-    if (discard == true && mounted) Navigator.of(context).pop();
+    if (discard == true && mounted) {
+      setState(() => _allowClose = true);
+      await WidgetsBinding.instance.endOfFrame;
+      if (mounted) Navigator.of(context).pop();
+    }
   }
 
   @override
@@ -168,7 +231,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
       n.createdAt,
     );
     return PopScope(
-      canPop: !_dirty,
+      canPop: _allowClose || !_dirty,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _confirmDiscard();
       },
@@ -201,7 +264,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     RecordingPlayerCard(
                       audioPath: n.audioPath,
                       expectedDuration: Duration(seconds: n.durationSec),
-                      onShare: widget.onShareAudio,
+                      onShare: widget.onShareAudio == null
+                          ? null
+                          : () => _exportSaved(widget.onShareAudio),
                       onSaveCopy: widget.onSaveCopyAudio,
                       debugDisablePlayback: widget.debugDisablePlayback,
                     ),
@@ -210,6 +275,27 @@ class _ReviewScreenState extends State<ReviewScreen> {
               ),
             ),
             const SizedBox(height: 12),
+            if (widget.onExport != null || widget.onDelete != null) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  if (widget.onExport != null)
+                    OutlinedButton.icon(
+                      onPressed: () => _exportSaved(widget.onExport),
+                      icon: const Icon(Icons.file_download_outlined),
+                      label: const Text('Export / WhatsApp'),
+                    ),
+                  if (widget.onDelete != null)
+                    TextButton.icon(
+                      onPressed: _delete,
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Delete note'),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 12),
+            ],
             if (_transcriptCtrl.text.isEmpty && !widget.canTranscribe)
               Padding(
                 padding: const EdgeInsets.all(8),
@@ -287,7 +373,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                             children: [
                               const Chip(
                                 avatar: Icon(Icons.edit, size: 16),
-                                label: Text('Edited - original kept'),
+                                label: Text('Edited - original transcript kept'),
                               ),
                               TextButton(
                                 onPressed: () => setState(
