@@ -63,7 +63,8 @@ Future<File> exportNotes(List<Note> notes, File outFile) async {
   });
   final manifestBytes = utf8.encode(manifest);
   archive.addFile(
-      ArchiveFile('manifest.json', manifestBytes.length, manifestBytes));
+    ArchiveFile('manifest.json', manifestBytes.length, manifestBytes),
+  );
   final zipBytes = ZipEncoder().encode(archive);
   await outFile.writeAsBytes(zipBytes, flush: true);
   return outFile;
@@ -90,7 +91,8 @@ Future<(List<Note>, ImportResult)> importNotes(
     return (
       <Note>[],
       const ImportResult(
-          error: 'That export file is too large to import on this phone.')
+        error: 'That export file is too large to import on this phone.',
+      ),
     );
   }
   Archive archive;
@@ -99,7 +101,7 @@ Future<(List<Note>, ImportResult)> importNotes(
   } catch (_) {
     return (
       <Note>[],
-      const ImportResult(error: 'That file is not a Field Notes export.')
+      const ImportResult(error: 'That file is not a Field Notes export.'),
     );
   }
   // Reject zip bombs before writing anything: check the declared sizes.
@@ -111,7 +113,8 @@ Future<(List<Note>, ImportResult)> importNotes(
       return (
         <Note>[],
         const ImportResult(
-            error: 'That export file is too large to import on this phone.')
+          error: 'That export file is too large to import on this phone.',
+        ),
       );
     }
   }
@@ -121,18 +124,20 @@ Future<(List<Note>, ImportResult)> importNotes(
   if (manifestFile == null) {
     return (
       <Note>[],
-      const ImportResult(error: 'That file is not a Field Notes export.')
+      const ImportResult(error: 'That file is not a Field Notes export.'),
     );
   }
   final Map<String, dynamic> manifest;
   try {
-    manifest =
-        jsonDecode(utf8.decode(manifestFile.content as List<int>))
-            as Map<String, dynamic>;
+    manifest = jsonDecode(
+      utf8.decode(manifestFile.content as List<int>),
+    ) as Map<String, dynamic>;
   } catch (_) {
     return (
       <Note>[],
-      const ImportResult(error: 'The export file is damaged and cannot be read.')
+      const ImportResult(
+        error: 'The export file is damaged and cannot be read.',
+      ),
     );
   }
   if (manifest['schemaVersion'] != transferSchemaVersion ||
@@ -140,8 +145,8 @@ Future<(List<Note>, ImportResult)> importNotes(
     return (
       <Note>[],
       const ImportResult(
-          error:
-              'This export comes from a different version of the app. Update the app and try again.')
+        error: 'This export comes from a different version of the app. Update the app and try again.',
+      ),
     );
   }
   final imported = <Note>[];
@@ -153,7 +158,8 @@ Future<(List<Note>, ImportResult)> importNotes(
     return (
       <Note>[],
       const ImportResult(
-          error: 'That export holds more notes than the app can import.')
+        error: 'That export holds more notes than the app can import.',
+      ),
     );
   }
   for (final raw in list) {
@@ -201,9 +207,10 @@ Future<(List<Note>, ImportResult)> importNotes(
   return (
     imported,
     ImportResult(
-        imported: imported.length,
-        skippedExisting: skipped,
-        missingAudio: missing,
-        skippedMalformed: malformed)
+      imported: imported.length,
+      skippedExisting: skipped,
+      missingAudio: missing,
+      skippedMalformed: malformed,
+    ),
   );
 }
