@@ -9,15 +9,17 @@ import 'dart:io';
 /// The endpoint address is app configuration, not a secret. The returned
 /// token is stored in OS secure storage (see token_store.dart).
 class EnrollmentService {
-  EnrollmentService({required this.endpoint, HttpClient Function()? clientFactory})
-      : _clientFactory = clientFactory ?? HttpClient.new;
+  EnrollmentService({
+    required this.endpoint,
+    HttpClient Function()? clientFactory,
+  }) : _clientFactory = clientFactory ?? HttpClient.new;
 
   final String endpoint;
   final HttpClient Function() _clientFactory;
 
   /// Test hook: tests never touch the network.
   static Future<String> Function(Uri url, String code, String deviceLabel)?
-      debugEnrollOverride;
+  debugEnrollOverride;
 
   /// Exchanges [code] for a bearer token. Throws [EnrollmentException]
   /// with a user-readable message on any failure.
@@ -38,23 +40,28 @@ class EnrollmentService {
         final token = (jsonDecode(body) as Map<String, dynamic>)['token'];
         if (token is String && token.isNotEmpty) return token;
         throw EnrollmentException(
-            'The service answer was incomplete. Try again.');
+          'The service answer was incomplete. Try again.',
+        );
       }
       if (resp.statusCode == 403 || resp.statusCode == 400) {
         throw EnrollmentException(
-            'That code did not work - it may have expired or already been used. Ask for a fresh one.');
+          'That code did not work - it may have expired or already been used. Ask for a fresh one.',
+        );
       }
       if (resp.statusCode == 429) {
         throw EnrollmentException(
-            'Too many attempts - wait a minute and try again.');
+          'Too many attempts - wait a minute and try again.',
+        );
       }
       throw EnrollmentException(
-          'Could not link right now. Check the connection and try again.');
+        'Could not link right now. Check the connection and try again.',
+      );
     } on EnrollmentException {
       rethrow;
     } catch (_) {
       throw EnrollmentException(
-          'Could not reach the service. Check the connection and try again.');
+        'Could not reach the service. Check the connection and try again.',
+      );
     } finally {
       client.close();
     }
