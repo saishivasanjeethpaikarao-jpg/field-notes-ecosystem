@@ -90,7 +90,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() => _busy = false);
     if (result.status == TranscriptionStatus.done) {
       setState(() {
-        widget.note.speakersSeparated = result.speakersSeparated;
+        widget.note.speakersSeparated =
+            result.speakersSeparated ?? widget.note.speakersSeparated;
         widget.note.transcriptionEngine = result.engine;
         widget.note.originalTranscript = result.text;
         widget.note.transcript = result.text;
