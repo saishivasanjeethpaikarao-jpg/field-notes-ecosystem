@@ -160,6 +160,45 @@ export class JobCoordinator {
       if (body.noteId) await this.ctx.storage.delete(`inflight:${body.noteId}`);
       return Response.json({ ok: true });
     }
+    // Device requests reuse the existing account object. Only hashes are stored.
+    if (url.pathname.startsWith('/device-')) {
+      const devices = (await this.ctx.storage.get('devices-v1')) || [];
+      const now = Date.now();
+      const approvedLimit = Math.max(1, Math.min(20, Number(this.env.DEVICE_APPROVAL_LIMIT) || 5));
+      const pendingLimit = Math.max(1, Math.min(128, Number(this.env.DEVICE_PENDING_LIMIT) || 32));
+      const active = devices.filter(d => d.state === 'approved');
+      const pending = devices.filter(d => d.state === 'pending');
+      if (url.pathname === '/device-request') {
+        const existing = devices.find(d => d.hash === body.hash);
+        if (existing) return Response.json({ status: existing.state });
+        if (pending.length >= pendingLimit) return Response.json({ status: 'capacity' });
+        const rec = { hash: body.hash, label: String(body.label || 'Field Notes phone').slice(0, 60), created: now, state: 'pending' };
+        // Keep bounded terminal history so revoked/rejected phones keep a clear status.
+        // Trimming history never restores the independently removed token.
+        const terminal = devices.filter(d => d.state === 'revoked' || d.state === 'rejected').slice(-128);
+        await this.ctx.storage.put({ 'devices-v1': [...active, ...pending, ...terminal, rec] });
+        return Response.json({ status: 'pending' });
+      }
+      if (url.pathname === '/device-status') {
+        const rec = devices.find(d => d.hash === body.hash);
+        return Response.json({ status: rec?.state || 'not-requested' });
+      }
+      if (url.pathname === '/device-list') return Response.json({ devices: devices.map(d => ({ id: d.hash, label: d.label, created: d.created, state: d.state })), approvedLimit });
+      if (url.pathname === '/device-decide') {
+        const rec = devices.find(d => d.hash === body.id);
+        if (!rec) return Response.json({ status: 'not-found' });
+        if (body.action === 'approve') {
+          if (rec.state !== 'approved' && active.length >= approvedLimit) return Response.json({ status: 'capacity' });
+          rec.state = 'approved';
+          await this.ctx.storage.put({ [`itok:${rec.hash}`]: { created: now, label: rec.label } });
+        } else if (body.action === 'reject' || body.action === 'revoke') {
+          rec.state = body.action === 'reject' ? 'rejected' : 'revoked';
+          await this.ctx.storage.delete(`itok:${rec.hash}`);
+        } else return Response.json({ status: 'invalid' });
+        await this.ctx.storage.put({ 'devices-v1': devices });
+        return Response.json({ status: rec.state });
+      }
+    }
     if (url.pathname === '/enroll-new') {
       const code = generateEnrollCode();
       const hash = await sha256Hex(code);
@@ -469,6 +508,28 @@ export default {
     if (request.method === 'GET' && url.pathname === '/health') {
       return Response.json({ status: 'ok' });
     }
+    if (url.pathname === '/manage' && request.method === 'GET') {
+      return new Response(MANAGE_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff' } });
+    }
+    if (['/v1/device/request', '/v1/device/status', '/v1/admin/devices', '/v1/admin/device'].includes(url.pathname) && request.method === 'POST') {
+      const admin = url.pathname.startsWith('/v1/admin/');
+      if (!env.JOB_COORDINATOR || (admin && !checkAdmin(request, env))) return Response.json({ status: 'unavailable' }, { status: 404 });
+      if (!admin && env.RATE_LIMITER) {
+        const rate = await env.RATE_LIMITER.limit({ key: 'device:' + (request.headers.get('CF-Connecting-IP') || 'unknown') });
+        if (!rate.success) return Response.json({ status: 'rate-limited' }, { status: 429 });
+      }
+      const bounded = await readBoundedBody(request, 2048);
+      if (bounded.tooLarge) return Response.json({ status: 'invalid' }, { status: 400 });
+      let body;
+      try { body = JSON.parse(new TextDecoder().decode(bounded.bytes)); } catch (_) { return Response.json({ status: 'invalid' }, { status: 400 }); }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ status: 'invalid' }, { status: 400 });
+      if (!admin && !/^[a-f0-9]{64}$/.test(String(body.secret || ''))) return Response.json({ status: 'invalid' }, { status: 400 });
+      const account = env.JOB_COORDINATOR.get(env.JOB_COORDINATOR.idFromName('account'));
+      const route = url.pathname === '/v1/device/request' ? '/device-request' : url.pathname === '/v1/device/status' ? '/device-status' : url.pathname === '/v1/admin/devices' ? '/device-list' : '/device-decide';
+      const input = admin ? { id: String(body.id || ''), action: String(body.action || '') } : { hash: await sha256Hex('Bearer ' + body.secret), label: body.label };
+      const response = await account.fetch('https://coordinator.internal' + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      return new Response(response.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+    }
     // Enrollment: a one-time family code becomes this phone's own bearer
     // token. No account, no signup, no personal data.
     if (url.pathname === '/v1/enroll' && request.method === 'POST') {
@@ -710,3 +771,11 @@ export default {
     }
   },
 };
+
+
+const MANAGE_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Field Notes device access</title><style>body{font:17px system-ui;max-width:660px;margin:32px auto;padding:20px;color:#173a24}input,button{font:inherit;padding:12px;margin:6px 0;max-width:100%;box-sizing:border-box}input{width:100%}article{border-top:1px solid #ccc;padding:16px 0}button{margin-right:8px}small{display:block;color:#555}</style><h1>Field Notes device access</h1><p>Approve only a phone you recognize and whose user agreed to cloud transcription. Names are supplied by the requesting phone, not verified identities. Audio is never sent by requesting access.</p><label>Owner admin credential<input id="credential" type="password" autocomplete="off"></label><button id="load">Sign in / Refresh devices</button><p id="status" role="status"></p><section id="devices"></section><script>
+let admin='';const status=document.getElementById('status');
+async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+admin},body:JSON.stringify(body)});if(!r.ok)throw Error('Could not authenticate or reach the service.');return r.json()}
+async function load(){try{admin=document.getElementById('credential').value||admin;document.getElementById('credential').value='';const d=await api('/v1/admin/devices',{});status.textContent='Approved-device limit: '+d.approvedLimit+'. Shared daily free capacity is unchanged.';const list=document.getElementById('devices');list.replaceChildren();for(const dev of d.devices){const a=document.createElement('article');const t=document.createElement('strong');t.textContent=dev.label;a.append(t);const p=document.createElement('small');p.textContent=dev.state+' | Requested '+new Date(dev.created).toLocaleString();a.append(p);for(const action of (dev.state==='pending'?['approve','reject']:dev.state==='approved'?['revoke']:[])){const b=document.createElement('button');b.textContent=action[0].toUpperCase()+action.slice(1);b.onclick=async()=>{if(!confirm(action+' access for '+dev.label+'? Only do this if you recognize this phone.'))return;try{const result=await api('/v1/admin/device',{id:dev.id,action});if(result.status==='capacity'){status.textContent='Device limit reached. Revoke an unused device first.';return}await load()}catch(e){status.textContent=e.message}};a.append(b)}list.append(a)}if(!d.devices.length)list.textContent='No devices have requested access.'}catch(e){admin='';status.textContent=e.message}}
+document.getElementById('load').onclick=load;
+</script></html>`;
