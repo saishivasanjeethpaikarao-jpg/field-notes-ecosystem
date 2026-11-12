@@ -53,7 +53,9 @@ jobs:
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
           grep -q "package: name='ai.arena.fieldnotes' versionCode='9' versionName='1.8.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
-          grep -q 'Signer #1 certificate SHA-256 digest: 9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f' /tmp/apk-signing.txt
+          grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
+          CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
+          test "$CERT" = '9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f'
 
       - uses: actions/upload-artifact@v4
         with:
