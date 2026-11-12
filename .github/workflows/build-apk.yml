@@ -94,6 +94,7 @@ jobs:
           sudo chmod a+rw /dev/kvm
           test -r /dev/kvm && test -w /dev/kvm
           ./gradlew :pdfcheck:assembleDebug :pdfcheck:assembleDebugAndroidTest --no-daemon
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
           yes | sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/emulator-install.txt 2>&1 || { cat /tmp/emulator-install.txt; test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"; }
           echo no | avdmanager create avd --force --name fncheck --package 'system-images;android-35;google_apis;x86_64'
           "$ANDROID_HOME/emulator/emulator" -avd fncheck -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > /tmp/fn-emulator.log 2>&1 &
