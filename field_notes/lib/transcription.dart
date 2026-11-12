@@ -15,6 +15,8 @@ class TranscriptResult {
   final String summary; // short useful lines; empty when none was made
   final String? error; // set when status == failed
   final String providerId;
+  final bool? speakersSeparated;
+  final String engine;
 
   const TranscriptResult({
     required this.status,
@@ -22,26 +24,32 @@ class TranscriptResult {
     this.text = '',
     this.summary = '',
     this.error,
+    this.speakersSeparated,
+    this.engine = '',
   });
 
   Map<String, dynamic> toJson() => {
-        'status': status.name,
-        'providerId': providerId,
-        'text': text,
-        'summary': summary,
-        'error': error,
-      };
+    'status': status.name,
+    'providerId': providerId,
+    'text': text,
+    'summary': summary,
+    'error': error,
+    'speakersSeparated': speakersSeparated,
+    'engine': engine,
+  };
 
   static TranscriptResult fromJson(Map<String, dynamic> j) => TranscriptResult(
-        status: TranscriptionStatus.values.firstWhere(
-          (s) => s.name == (j['status'] as String? ?? 'notAvailable'),
-          orElse: () => TranscriptionStatus.notAvailable,
-        ),
-        providerId: j['providerId'] as String? ?? 'none',
-        text: j['text'] as String? ?? '',
-        summary: j['summary'] as String? ?? '',
-        error: j['error'] as String?,
-      );
+    status: TranscriptionStatus.values.firstWhere(
+      (s) => s.name == (j['status'] as String? ?? 'notAvailable'),
+      orElse: () => TranscriptionStatus.notAvailable,
+    ),
+    providerId: j['providerId'] as String? ?? 'none',
+    text: j['text'] as String? ?? '',
+    summary: j['summary'] as String? ?? '',
+    error: j['error'] as String?,
+    speakersSeparated: j['speakersSeparated'] as bool?,
+    engine: j['engine'] as String? ?? '',
+  );
 }
 
 abstract class TranscriptionProvider {
@@ -92,7 +100,7 @@ class NoTranscriptionProvider implements TranscriptionProvider {
 /// one-line change in settings, not a rewrite.
 class TranscriptionService {
   TranscriptionService({TranscriptionProvider? provider})
-      : provider = provider ?? const NoTranscriptionProvider();
+    : provider = provider ?? const NoTranscriptionProvider();
 
   final TranscriptionProvider provider;
 
