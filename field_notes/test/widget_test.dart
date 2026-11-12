@@ -189,7 +189,7 @@ void main() {
     // The recording card sits above the dates card; scroll it into view.
     await tester.scrollUntilVisible(
         find.textContaining('Mentioned as a deadline'), 120.0,
-        scrollable: find.byType(Scrollable).last);
+        scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
     expect(find.textContaining('Mentioned as a deadline'), findsOneWidget);
   });
