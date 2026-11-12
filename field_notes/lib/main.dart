@@ -12,7 +12,6 @@ import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'cloud_transcription.dart';
-import 'enrollment.dart';
 import 'local_whisper.dart';
 import 'notifications.dart';
 import 'pages/notes_page.dart';
@@ -23,6 +22,8 @@ import 'review_screen.dart';
 import 'token_store.dart';
 import 'transcription.dart';
 import 'transfer.dart';
+import 'note_export.dart';
+import 'device_connection.dart';
 import 'whisper_models.dart';
 
 /// The family's private transcription service. This address is app
@@ -115,20 +116,20 @@ class RecordingSession {
   }
 
   /// Returns a recovered note when an interrupted recording left usable
-  /// audio, otherwise null. Always clears the marker.
+  /// audio, otherwise null. Valid markers clear only after note persistence.
   Future<Note?> recover() async {
     try {
       final f = await _markerFile();
       if (!await f.exists()) return null;
       final j = jsonDecode(await f.readAsString()) as Map<String, dynamic>;
-      await clear();
       final audioPath = j['audioPath'] as String? ?? '';
       final audio = File(audioPath);
       if (audioPath.isEmpty || !audio.existsSync() || audio.lengthSync() == 0) {
+        await clear();
         return null;
       }
       return Note(
-        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        id: 'recovered-${DateTime.tryParse(j['startedAt'] as String? ?? '')?.microsecondsSinceEpoch ?? 0}',
         createdAt:
             DateTime.tryParse(j['startedAt'] as String? ?? '') ??
             DateTime.now(),
@@ -185,11 +186,13 @@ class NotesHomePage extends StatefulWidget {
   const NotesHomePage({
     super.key,
     @visibleForTesting this.debugNotes,
+    @visibleForTesting this.debugDirectory,
     @visibleForTesting this.debugRecording = false,
     @visibleForTesting this.debugPocketMode = true,
   });
 
   final List<Note>? debugNotes;
+  final Directory? debugDirectory;
   final bool debugRecording;
   final bool debugPocketMode;
 
@@ -197,19 +200,27 @@ class NotesHomePage extends StatefulWidget {
   State<NotesHomePage> createState() => _NotesHomePageState();
 }
 
-class _NotesHomePageState extends State<NotesHomePage> {
+class _NotesHomePageState extends State<NotesHomePage>
+    with WidgetsBindingObserver {
   final AudioRecorder _recorder = AudioRecorder();
-  final NoteStore _store = NoteStore();
+  late final NoteStore _store = NoteStore(dir: widget.debugDirectory);
+  late final NoteStore _trashStore = NoteStore(
+    dir: widget.debugDirectory,
+    fileName: 'trash.json',
+  );
   final RecordingSession _session = RecordingSession();
-  final SettingsStore _settings = SettingsStore();
+  late final SettingsStore _settings = SettingsStore(
+    dir: widget.debugDirectory,
+  );
   final WhisperModelManager _modelManager = WhisperModelManager();
   List<Note> _notes = [];
+  List<Note> _trash = [];
+  final Map<String, int> _noteGeneration = {};
   bool _recording = false;
   bool _pocketMode = false; // foreground service confirmed running
   int _elapsedSec = 0;
   Timer? _timer;
   DateTime? _startedAt;
-  String? _currentPath;
 
   final _notifications = FieldNotesNotifications();
   final _pendingRetryTimers = <String, Timer>{};
@@ -229,6 +240,10 @@ class _NotesHomePageState extends State<NotesHomePage> {
   }
 
   String _providerId = 'none';
+  String _connectionState = '';
+  bool _connectionBusy = false;
+  bool _cloudConsent = false;
+  bool _managedConnection = false;
   String _cloudEndpoint = '';
   String _cloudToken = '';
   final TokenStore _tokenStore = SecureTokenStore();
@@ -266,6 +281,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.debugNotes != null) {
       _notes = widget.debugNotes!;
       _recording = widget.debugRecording;
@@ -279,6 +295,8 @@ class _NotesHomePageState extends State<NotesHomePage> {
     await _notifications.init();
     final notes = await _store.load();
     final settings = await _settings.load();
+    final trash = await _trashStore.load();
+    notes.removeWhere((n) => trash.any((t) => t.id == n.id));
     final installed = <String, bool>{};
     for (final m in whisperModelCatalog) {
       try {
@@ -296,18 +314,27 @@ class _NotesHomePageState extends State<NotesHomePage> {
     } catch (_) {}
     setState(() {
       _notes = notes;
+      _trash = trash;
       _providerId = settings['provider'] ?? 'none';
+      _cloudConsent = settings['cloudConsent'] == 'true';
+      _managedConnection = settings['deviceConnection'] == 'true';
       _cloudEndpoint = cloudToken.isNotEmpty ? kCloudEndpoint : '';
       _cloudToken = cloudToken;
       _cloudStates = queued;
       _modelInstalled.addAll(installed);
-      if (recovered != null) _notes.insert(0, recovered);
+      if (recovered != null &&
+          !_notes.any((n) => n.audioPath == recovered.audioPath) &&
+          !_trash.any((n) => n.audioPath == recovered.audioPath))
+        _notes.insert(0, recovered);
     });
+    if (_cloudConsent && (_managedConnection || !_cloudConfigured))
+      await _checkDeviceConnection();
     await retryCloudQueue();
     if (recovered != null) {
       _snack('Recovered a recording from before the app closed.');
       try {
         await _store.save(_notes);
+        await _session.clear();
       } catch (_) {
         _snack(
           'Recovered audio is on the phone, but the note list could not be saved.',
@@ -318,6 +345,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     for (final t in _pendingRetryTimers.values) {
       t.cancel();
     }
@@ -374,7 +402,6 @@ class _NotesHomePageState extends State<NotesHomePage> {
       _snack('Recording failed to start. Nothing was captured.');
       return;
     }
-    _currentPath = path;
     _startedAt = DateTime.now();
     await _session.mark(path, _startedAt!);
     _elapsedSec = 0;
@@ -493,6 +520,8 @@ class _NotesHomePageState extends State<NotesHomePage> {
           transcribeUnavailableReason: reason,
           onTranscribe: canTranscribe ? () => _transcribeNote(n) : null,
           onShareAudio: () => _shareNote(n),
+          onExport: () => _chooseExport([n]),
+          onDelete: () => _deleteNote(n),
           onSaveCopyAudio: () => _saveCopyNote(n),
           // Tests drive the app with debug notes; playback stays off the
           // platform audio channel there.
@@ -502,6 +531,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
               await _store.save(_notes);
             } catch (_) {
               _snack('Could not save the changes.');
+              rethrow;
             }
             if (mounted) setState(() {});
           },
@@ -511,22 +541,281 @@ class _NotesHomePageState extends State<NotesHomePage> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _exportNotes() async {
-    if (_notes.isEmpty) {
-      _snack('There are no notes to export yet.');
+  Future<void> _exportNotes() => _chooseExport(List.of(_notes));
+
+  Future<void> _chooseExport(List<Note> notes) async {
+    if (notes.isEmpty) {
+      _snack('There are no notes to export.');
       return;
     }
+    final format = await showModalBottomSheet<NoteExportFormat>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: Text(
+                'Export ${notes.length == 1 ? "this note" : "all ${notes.length} notes"}',
+              ),
+              subtitle: const Text(
+                'Choose a format. Sharing opens your phone’s chooser; choose WhatsApp to send as a document.',
+              ),
+            ),
+            for (final f in NoteExportFormat.values)
+              ListTile(
+                title: Text(exportLabel(f)),
+                onTap: () => Navigator.pop(sheet, f),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (format == null || !mounted) return;
+    final save = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(exportLabel(format)),
+        content: Text(
+          format == NoteExportFormat.audio && notes.length > 1
+              ? 'Share the original recordings together. To save all recordings as one file, choose Restorable backup.'
+              : 'Save to a location you choose, or share through WhatsApp or another app.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Cancel'),
+          ),
+          if (!(format == NoteExportFormat.audio && notes.length > 1))
+            TextButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Save file'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Share'),
+          ),
+        ],
+      ),
+    );
+    if (save == null) return;
     try {
-      final dir = await getTemporaryDirectory();
-      final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
-      final file = File('${dir.path}/field-notes-export-$stamp.zip');
-      await exportNotes(_notes, file);
-      await Share.shareXFiles([
-        XFile(file.path),
-      ], text: 'Field Notes export (${_notes.length} notes)');
-    } catch (_) {
-      _snack('Export failed. The notes are still safe on this phone.');
+      final files = await createNoteExport(
+        notes,
+        format,
+        await getTemporaryDirectory(),
+      );
+      if (save) {
+        final f = files.single;
+        final ext = f.path.split('.').last;
+        final path = await FilePicker.platform.saveFile(
+          dialogTitle: 'Save ${exportLabel(format)}',
+          fileName: f.uri.pathSegments.last,
+          type: FileType.custom,
+          allowedExtensions: [ext],
+          bytes: await f.readAsBytes(),
+        );
+        if (path != null) _snack('Export saved.');
+      } else {
+        await Share.shareXFiles(
+          files
+              .map(
+                (f) => XFile(
+                  f.path,
+                  mimeType: format == NoteExportFormat.audio
+                      ? (f.path.endsWith('.m4a') ? 'audio/mp4' : 'audio/wav')
+                      : exportMime(format),
+                ),
+              )
+              .toList(),
+          text: 'Field Notes - ${notes.length} note(s)',
+        );
+      }
+    } catch (e) {
+      _snack(
+        e is StateError ? e.message.toString() : 'Could not export this format. Your notes are unchanged. Try another format.',
+      );
     }
+  }
+
+  Future<bool> _deleteNote(Note n) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete this note?'),
+        content: const Text(
+          'The note and its recording move to Recently deleted. Pending transcription stops on this phone. You can restore it or permanently delete the audio there. An upload already sent cannot be unsent.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Keep note'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete note'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return false;
+    // Invalidate an in-flight result immediately, before any disk await.
+    _noteGeneration[n.id] = (_noteGeneration[n.id] ?? 0) + 1;
+    _cancelPendingRetry(n.id);
+    final newTrash = [..._trash.where((x) => x.id != n.id), n];
+    final newNotes = _notes.where((x) => x.id != n.id).toList();
+    try {
+      // Journal first: after a crash a duplicate is hidden by _initNotes.
+      await _trashStore.save(newTrash);
+    } catch (_) {
+      _snack('Could not delete the note. It has not been permanently removed.');
+      return false;
+    }
+    // The trash journal is authoritative on restart even if this cleanup fails.
+    try {
+      await _store.save(newNotes);
+    } catch (_) {}
+    await _setCloudState(n.id, null);
+    if (!mounted) return true;
+    setState(() {
+      _notes = newNotes;
+      _trash = newTrash;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: const Text('Note moved to Recently deleted.'),
+        action: SnackBarAction(label: 'Undo', onPressed: () => _restoreNote(n)),
+      ),
+    );
+    return true;
+  }
+
+  Future<void> _restoreNote(Note n) async {
+    try {
+      final restored = [..._notes.where((x) => x.id != n.id), n]
+        ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final trash = _trash.where((x) => x.id != n.id).toList();
+      await _store.save(restored);
+      await _trashStore.save(trash);
+      if (mounted)
+        setState(() {
+          _notes = restored;
+          _trash = trash;
+        });
+      _snack('Note restored. Transcription will not restart until you ask.');
+    } catch (_) {
+      _snack('Could not restore. The note remains in Recently deleted.');
+    }
+  }
+
+  Future<void> _permanentlyDelete(Note n) async {
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Permanently delete recording and note?'),
+        content: const Text(
+          'This removes the original audio and this note from this phone. It cannot be undone. Copies you exported or shared are not removed.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Delete permanently'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    try {
+      final others = [..._notes, ..._trash.where((x) => x.id != n.id)];
+      if (n.audioPath.isNotEmpty &&
+          !others.any((x) => x.audioPath == n.audioPath)) {
+        final docs =
+            await (widget.debugDirectory ??
+                    await getApplicationDocumentsDirectory())
+                .resolveSymbolicLinks();
+        final audio = File(n.audioPath);
+        // Never delete an arbitrary imported/external path or a symlink target.
+        if (await audio.exists()) {
+          final actual = await audio.resolveSymbolicLinks();
+          if (!actual.startsWith('$docs/') ||
+              await FileSystemEntity.type(audio.path, followLinks: false) !=
+                  FileSystemEntityType.file)
+            throw StateError('External recording cannot be removed');
+          await audio.delete();
+        }
+      }
+      final trash = _trash.where((x) => x.id != n.id).toList();
+      await _trashStore.save(trash);
+      if (mounted) setState(() => _trash = trash);
+      _snack('Deleted permanently from this phone.');
+    } catch (_) {
+      _snack('Deletion did not finish. Check Recently deleted and try again.');
+    }
+  }
+
+  void _openTrash() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheet) => StatefulBuilder(
+        builder: (ctx, update) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(ctx).size.height * .7,
+            child: Column(
+              children: [
+                const ListTile(
+                  title: Text('Recently deleted'),
+                  subtitle: Text(
+                    'Audio is kept until you delete it permanently.',
+                  ),
+                ),
+                Expanded(
+                  child: _trash.isEmpty
+                      ? const Center(child: Text('No deleted notes.'))
+                      : ListView(
+                          children: [
+                            for (final n in _trash)
+                              ListTile(
+                                title: Text(
+                                  '${n.type} - ${DateFormat('d MMM h:mm a').format(n.createdAt)}',
+                                ),
+                                subtitle: Text('${n.durationSec} seconds'),
+                                trailing: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    IconButton(
+                                      tooltip: 'Restore note',
+                                      icon: const Icon(Icons.restore),
+                                      onPressed: () async {
+                                        await _restoreNote(n);
+                                        if (ctx.mounted) update(() {});
+                                      },
+                                    ),
+                                    IconButton(
+                                      tooltip: 'Delete permanently',
+                                      icon: const Icon(Icons.delete_forever),
+                                      onPressed: () async {
+                                        await _permanentlyDelete(n);
+                                        if (ctx.mounted) update(() {});
+                                      },
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _importNotes() async {
@@ -639,6 +928,7 @@ class _NotesHomePageState extends State<NotesHomePage> {
         providerId: 'cloud',
       );
     }
+    final generation = _noteGeneration[n.id] ?? 0;
     _activeTranscriptions.add(n.id);
     setState(() => _transcribingNoteId = n.id);
     final provider = _provider;
@@ -661,6 +951,15 @@ class _NotesHomePageState extends State<NotesHomePage> {
     }
     if (!mounted) return result;
     setState(() => _transcribingNoteId = null);
+    if ((_noteGeneration[n.id] ?? 0) != generation ||
+        !_notes.any((x) => x.id == n.id)) {
+      await _setCloudState(n.id, null);
+      return const TranscriptResult(
+        status: TranscriptionStatus.failed,
+        providerId: 'none',
+        error: 'Note deleted; result not applied.',
+      );
+    }
     if (result.status == TranscriptionStatus.done) {
       setState(() {
         n.speakersSeparated =
@@ -740,37 +1039,151 @@ class _NotesHomePageState extends State<NotesHomePage> {
   Future<void> _setProvider(String id) async {
     setState(() => _providerId = id);
     try {
-      await _settings.save({'provider': id});
+      await _settings.save({
+        'provider': id,
+        'cloudConsent': _cloudConsent.toString(),
+        'deviceConnection': _managedConnection.toString(),
+      });
     } catch (_) {
       _snack('Preference kept for this session, but saving it failed.');
     }
   }
 
-  /// Links the private service with a one-time family code. Returns null
-  /// on success or a user-readable error for the dialog.
-  Future<String?> _linkCloud(String code) async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _cloudConsent &&
+        (_managedConnection || !_cloudConfigured))
+      _checkDeviceConnection();
+  }
+
+  Future<void> _connectDevice() async {
+    if (_connectionBusy) return;
+    final label = TextEditingController(text: 'Family phone');
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Connect cloud transcription?'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Your recordings are sent to the private family service when you ask to transcribe. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: label,
+                maxLength: 60,
+                decoration: const InputDecoration(
+                  labelText: 'Phone name for owner approval',
+                  hintText: 'e.g. Dad field phone',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialog, false),
+            child: const Text('Keep audio on phone'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialog, true),
+            child: const Text('Agree and request access'),
+          ),
+        ],
+      ),
+    );
+    final name = label.text.trim();
+    label.dispose();
+    if (agreed != true) return;
+    _cloudConsent = true;
+    _managedConnection = true;
     try {
-      final token = await EnrollmentService(endpoint: kCloudEndpoint)
-          .enroll(code, deviceLabel: 'father phone');
-      await _tokenStore.save(token);
-      setState(() {
-        _cloudToken = token;
-        _cloudEndpoint = kCloudEndpoint;
-        _providerId = 'cloud';
+      await _settings.save({
+        'provider': _providerId,
+        'cloudConsent': 'true',
+        'deviceConnection': 'true',
       });
-      try {
-        await _settings.save({'provider': 'cloud'});
-      } catch (_) {}
-      _snack('Private service linked. Cloud transcription is on.');
-      return null;
-    } on EnrollmentException catch (e) {
-      return e.message;
     } catch (_) {
-      return 'Could not link right now. Check the connection and try again.';
+      _cloudConsent = false;
+      _snack(
+        'Could not save your consent on this phone. Nothing was sent. Try again.',
+      );
+      return;
+    }
+    await _checkDeviceConnection(
+      request: true,
+      label: name.isEmpty ? 'Family phone' : name,
+    );
+  }
+
+  Future<void> _checkDeviceConnection({
+    bool request = false,
+    String label = 'Family phone',
+  }) async {
+    if (_connectionBusy || !mounted) return;
+    setState(() => _connectionBusy = true);
+    try {
+      final connection = DeviceConnection();
+      final proof = await connection.secret();
+      final status = await connection.request(
+        kCloudEndpoint,
+        request ? 'request' : 'status',
+        proof,
+        label: label,
+      );
+      if (!mounted) return;
+      if (status == 'approved') {
+        await _tokenStore.save(proof);
+        final newlyConnected = !_cloudConfigured;
+        setState(() {
+          _cloudToken = proof;
+          _cloudEndpoint = kCloudEndpoint;
+          if (newlyConnected) _providerId = 'cloud';
+          _connectionState = 'Connected. This phone is approved.';
+        });
+        await _settings.save({
+          'provider': _providerId,
+          'cloudConsent': 'true',
+          'deviceConnection': 'true',
+        });
+        if (newlyConnected)
+          _snack(
+            'Connected. Existing recordings stay local until you tap Transcribe now.',
+          );
+      } else {
+        if (_managedConnection &&
+            (status == 'revoked' || status == 'rejected')) {
+          await _tokenStore.clear();
+          _cloudToken = '';
+          _cloudEndpoint = '';
+          if (_providerId == 'cloud') _providerId = 'none';
+        }
+        setState(
+          () => _connectionState = switch (status) {
+            'pending' => 'Waiting for the family owner to approve this phone. Reopen the app or tap Check connection after approval. No audio has been sent.',
+            'rejected' => 'Access was declined. Recordings remain on this phone. Ask the family owner before trying again.',
+            'revoked' => 'Access was removed by the owner. Recordings remain on this phone.',
+            'capacity' => 'The service is at its device or request limit. The owner can review devices. On-device recording still works.',
+            _ => 'This phone has not requested access. Tap Connect cloud transcription.',
+          },
+        );
+      }
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => _connectionState = 'Could not check the connection. Nothing was uploaded. Try again when online.',
+        );
+    } finally {
+      if (mounted) setState(() => _connectionBusy = false);
     }
   }
 
   Future<void> _unlinkCloud() async {
+    _cloudConsent = false;
     try {
       await _tokenStore.clear();
     } catch (_) {}
@@ -780,7 +1193,11 @@ class _NotesHomePageState extends State<NotesHomePage> {
       if (_providerId == 'cloud') _providerId = 'none';
     });
     try {
-      await _settings.save({'provider': _providerId});
+      await _settings.save({
+        'provider': _providerId,
+        'cloudConsent': _cloudConsent.toString(),
+        'deviceConnection': _managedConnection.toString(),
+      });
     } catch (_) {}
     _snack('This phone is unlinked. Recordings stay on the phone.');
   }
@@ -810,7 +1227,9 @@ class _NotesHomePageState extends State<NotesHomePage> {
             transcribingNoteId: _transcribingNoteId,
             cloudStates: _cloudStates,
             onOpenReview: (n) => _openReview(n),
-            onShare: (n) => _shareNote(n),
+            onShare: (n) => _chooseExport([n]),
+            onDelete: (n) => _deleteNote(n),
+            onTrash: _openTrash,
             onTranscribe: (n) => _transcribeNote(n),
             onImport: _importNotes,
             onExport: _exportNotes,
@@ -818,7 +1237,10 @@ class _NotesHomePageState extends State<NotesHomePage> {
           SettingsPage(
             providerId: _providerId,
             cloudConfigured: _cloudConfigured,
-            onLinkCloud: _linkCloud,
+            onConnectDevice: _connectDevice,
+            onCheckConnection: _cloudConsent ? _checkDeviceConnection : null,
+            connectionState: _connectionState,
+            connectionBusy: _connectionBusy,
             onUnlinkCloud: _unlinkCloud,
             modelInstalled: _modelInstalled,
             downloadingModelId: _downloadingModelId,
