@@ -16,6 +16,10 @@ class SettingsPage extends StatelessWidget {
     required this.onDownloadModel,
     this.onLinkCloud,
     this.onUnlinkCloud,
+    this.onConnectDevice,
+    this.onCheckConnection,
+    this.connectionState = '',
+    this.connectionBusy = false,
   });
 
   final String providerId;
@@ -32,6 +36,10 @@ class SettingsPage extends StatelessWidget {
   /// look).
   final Future<String?> Function(String code)? onLinkCloud;
   final void Function()? onUnlinkCloud;
+  final VoidCallback? onConnectDevice;
+  final VoidCallback? onCheckConnection;
+  final String connectionState;
+  final bool connectionBusy;
 
   @override
   Widget build(BuildContext context) {
@@ -40,10 +48,13 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
         children: [
+          const Text('Field Notes 1.9.0', style: TextStyle(fontSize: 13)),
+          const SizedBox(height: 12),
           Text('Transcription', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 4),
           const Text(
-              'On-device transcription: recordings never leave this phone. Cloud transcription, once connected, sends the recording to your private transcription service and returns only text.'),
+            'On-device transcription: recordings never leave this phone. Cloud transcription, once connected, sends the recording to your private transcription service and returns only text.',
+          ),
           RadioListTile<String>(
             value: 'none',
             groupValue: providerId,
@@ -57,15 +68,36 @@ class SettingsPage extends StatelessWidget {
             value: 'cloud',
             groupValue: providerId,
             title: const Text('Cloud transcription (private service)'),
-            subtitle: Text(cloudConfigured
-                ? 'Connected. Audio goes to your private transcription service; only text comes back.'
-                : 'Not available yet - the private service has not been linked to this app. Use an on-device model meanwhile.'),
+            subtitle: Text(
+              cloudConfigured
+                  ? 'Connected. Audio goes to your private transcription service; only text comes back.'
+                  : 'Not available yet - the private service has not been linked to this app. Use an on-device model meanwhile.',
+            ),
             // Not connected = genuinely unavailable, not a dead action
             // that pretends picking it will work.
             onChanged: cloudConfigured && downloadingModelId == null
                 ? (v) => onSetProvider(v!)
                 : null,
           ),
+          if (!cloudConfigured && onConnectDevice != null) ...[
+            FilledButton.icon(
+              onPressed: connectionBusy ? null : onConnectDevice,
+              icon: const Icon(Icons.cloud_outlined),
+              label: const Text('Connect cloud transcription'),
+            ),
+            if (connectionState.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(connectionState),
+              ),
+            if (onCheckConnection != null)
+              OutlinedButton(
+                onPressed: connectionBusy ? null : onCheckConnection,
+                child: Text(
+                  connectionBusy ? 'Checking...' : 'Check connection',
+                ),
+              ),
+          ],
           if (!cloudConfigured && onLinkCloud != null)
             Padding(
               padding: const EdgeInsets.only(left: 16, top: 4),
@@ -93,7 +125,8 @@ class SettingsPage extends StatelessWidget {
               groupValue: providerId,
               title: Text('On-device ${m.displayName}'),
               subtitle: Text(
-                  '${m.qualityNote} Says it can auto-detect Telugu, Hindi and English - not yet verified on real field recordings.'),
+                '${m.qualityNote} Says it can auto-detect Telugu, Hindi and English - not yet verified on real field recordings.',
+              ),
               onChanged: downloadingModelId != null
                   ? null
                   : (v) => onSetProvider(v!),
@@ -108,7 +141,8 @@ class SettingsPage extends StatelessWidget {
                           LinearProgressIndicator(value: downloadProgress),
                           const SizedBox(height: 4),
                           Text(
-                              'Downloading ${((downloadProgress ?? 0) * 100).toStringAsFixed(0)}% of ${m.displayName.split('(').last.replaceAll(')', '')} - use Wi-Fi'),
+                            'Downloading ${((downloadProgress ?? 0) * 100).toStringAsFixed(0)}% of ${m.displayName.split('(').last.replaceAll(')', '')} - use Wi-Fi',
+                          ),
                         ],
                       )
                     : FilledButton.tonalIcon(
@@ -117,7 +151,8 @@ class SettingsPage extends StatelessWidget {
                             : () => onDownloadModel(m),
                         icon: const Icon(Icons.download),
                         label: Text(
-                            'Download model (${m.displayName.split('(').last.replaceAll(')', '')}, Wi-Fi)'),
+                          'Download model (${m.displayName.split('(').last.replaceAll(')', '')}, Wi-Fi)',
+                        ),
                       ),
               ),
             if (providerId == m.id && (modelInstalled[m.id] ?? false))
@@ -184,7 +219,8 @@ class _LinkServiceDialogState extends State<_LinkServiceDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-              'Enter the one-time family code. It works once, for 30 minutes after it was made.'),
+            'Enter the one-time family code. It works once, for 30 minutes after it was made.',
+          ),
           const SizedBox(height: 12),
           TextField(
             controller: _controller,
@@ -200,8 +236,10 @@ class _LinkServiceDialogState extends State<_LinkServiceDialog> {
           ),
           if (_error != null) ...[
             const SizedBox(height: 8),
-            Text(_error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error)),
+            Text(
+              _error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
           ],
         ],
       ),
@@ -216,7 +254,8 @@ class _LinkServiceDialogState extends State<_LinkServiceDialog> {
               ? const SizedBox(
                   width: 18,
                   height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2))
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
               : const Text('Link'),
         ),
       ],
