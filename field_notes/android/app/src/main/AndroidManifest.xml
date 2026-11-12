@@ -3,7 +3,8 @@
     <application
         android:label="Field Notes"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/field_notes"
+        android:roundIcon="@mipmap/field_notes">
         <activity
             android:name=".MainActivity"
             android:exported="true"
