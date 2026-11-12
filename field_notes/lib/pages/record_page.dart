@@ -52,7 +52,9 @@ class RecordPage extends StatelessWidget {
                             // pin the rendered date.
                             DateFormat('EEEE, d MMMM').format(clock.now()),
                             style: const TextStyle(
-                                fontSize: 16, fontWeight: FontWeight.w600),
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                            ),
                           ),
                           const SizedBox(height: 2),
                           Text(
@@ -60,8 +62,9 @@ class RecordPage extends StatelessWidget {
                                 ? 'Recording in progress'
                                 : 'Ready for the next field visit',
                             style: TextStyle(
-                                fontSize: 13,
-                                color: scheme.onPrimaryContainer),
+                              fontSize: 13,
+                              color: scheme.onPrimaryContainer,
+                            ),
                           ),
                         ],
                       ),
@@ -76,10 +79,12 @@ class RecordPage extends StatelessWidget {
                 onTap: onRecordTap,
                 child: CircleAvatar(
                   radius: 72,
-                  backgroundColor:
-                      recording ? Colors.red : scheme.primary,
-                  child: Icon(recording ? Icons.stop : Icons.mic,
-                      size: 64, color: Colors.white),
+                  backgroundColor: recording ? Colors.red : scheme.primary,
+                  child: Icon(
+                    recording ? Icons.stop : Icons.mic,
+                    size: 64,
+                    color: Colors.white,
+                  ),
                 ),
               ),
             ),
@@ -89,15 +94,19 @@ class RecordPage extends StatelessWidget {
                 recording
                     ? formatDuration(elapsedSec)
                     : 'Tap to record a field visit',
-                style:
-                    const TextStyle(fontSize: 18, fontWeight: FontWeight.w500),
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
             const SizedBox(height: 8),
             if (recording && pocketMode)
               const Center(
-                child: Text('Keeps recording with the screen locked',
-                    style: TextStyle(fontSize: 13)),
+                child: Text(
+                  'Keeps recording with the screen locked',
+                  style: TextStyle(fontSize: 13),
+                ),
               ),
             if (recording && !pocketMode)
               const Center(
@@ -111,8 +120,9 @@ class RecordPage extends StatelessWidget {
                 padding: EdgeInsets.only(top: 8),
                 child: Center(
                   child: Text(
-                      'Tap the red button to stop and review the note',
-                      style: TextStyle(fontSize: 13)),
+                    'Tap the red button to stop and review the note',
+                    style: TextStyle(fontSize: 13),
+                  ),
                 ),
               ),
             const Spacer(flex: 2),
