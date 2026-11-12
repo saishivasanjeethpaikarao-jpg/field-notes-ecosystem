@@ -106,7 +106,9 @@ void main() {
       expect(note!.recovered, isTrue);
       expect(note.audioPath, audio.path);
       expect(note.createdAt, DateTime(2026, 11, 11, 8, 0));
-      // marker cleared, so a second recovery finds nothing
+      // A valid marker survives until durable note persistence acknowledges it.
+      expect((await session.recover())!.id, note.id);
+      await session.clear();
       expect(await session.recover(), isNull);
     });
 
