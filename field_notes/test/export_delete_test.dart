@@ -14,6 +14,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'audio_playback_test.dart' show makeWavBytes;
 
+Future<void> waitForMatches(WidgetTester tester, Finder finder, int count) async {
+  // Wait for the observable asynchronous file commit, not a CI-speed guess.
+  for (var i = 0; i < 200; i++) {
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+    await tester.pump();
+    if (finder.evaluate().length == count) return;
+  }
+  expect(finder, findsNWidgets(count));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
@@ -164,6 +174,7 @@ void main() {
         () => Future.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pumpAndSettle();
+      await waitForMatches(tester, find.byTooltip('Note actions'), 1);
       expect(find.byTooltip('Note actions'), findsOneWidget);
       expect(File(note.audioPath).existsSync(), true);
       final deleted = await tester.runAsync(
@@ -176,6 +187,7 @@ void main() {
         () => Future.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pumpAndSettle();
+      await waitForMatches(tester, find.byTooltip('Note actions'), 2);
       expect(find.byTooltip('Note actions'), findsNWidgets(2));
       expect(File(note.audioPath).existsSync(), true);
       tester
@@ -190,12 +202,16 @@ void main() {
     'deleted note ignores delayed cloud result and clears its queue, unrelated note remains',
     (tester) async {
       final response = Completer<TranscriptResult>();
+      final uploadStarted = Completer<void>();
       CloudTranscriptionProvider.debugPostOverride = (
         url,
         token,
         noteId,
         bytes,
-      ) => response.future;
+      ) {
+        uploadStarted.complete();
+        return response.future;
+      };
       await tester.pumpWidget(
         MaterialApp(
           home: NotesHomePage(debugDirectory: dir, debugNotes: [note]),
@@ -210,8 +226,12 @@ void main() {
       Future<dynamic>? work;
       await tester.runAsync(() async {
         work = state.debugTranscribe(note);
-        await Future.delayed(const Duration(milliseconds: 40));
       });
+      for (var i = 0; i < 200 && !uploadStarted.isCompleted; i++) {
+        await tester.pump();
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      }
+      expect(uploadStarted.isCompleted, isTrue);
       await tester.tap(find.text('Notes'));
       await tester.pump();
       await tester.runAsync(() => tester.tap(find.byTooltip('Note actions')));
@@ -224,6 +244,7 @@ void main() {
         () => Future.delayed(const Duration(milliseconds: 200)),
       );
       await tester.pump(const Duration(milliseconds: 400));
+      await waitForMatches(tester, find.byTooltip('Note actions'), 0);
       final before = note.transcript;
       response.complete(
         const TranscriptResult(
