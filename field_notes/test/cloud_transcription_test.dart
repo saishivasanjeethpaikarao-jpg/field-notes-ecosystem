@@ -144,14 +144,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Notes'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(ListTile));
+      await tester.tap(find.byKey(const Key('note-card-existing-off')));
       await tester.pumpAndSettle();
       expect(find.text('Transcribe now'), findsNothing);
+      // Off-status shows guidance, never transcript content or a dead
+      // transcribe action.
       expect(
-        find.text('Transcript'),
-        findsNothing,
-      ); // off-status is not transcript content
-      await tester.pageBack();
+        find.text('Transcription is off. Open Settings to choose a provider.'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Back to notes'));
       await tester.pumpAndSettle();
       final st = tester.state(find.byType(NotesHomePage)) as dynamic;
       st.debugConfigureCloud(
@@ -170,11 +172,13 @@ void main() {
               engine: 'nova-3',
             );
           };
-      await tester.tap(find.byType(ListTile));
+      await tester.tap(find.byKey(const Key('note-card-existing-off')));
       await tester.pumpAndSettle();
       expect(find.text('Transcribe now'), findsOneWidget);
       await tester.runAsync(() async {
-        await tester.tap(find.text('Transcribe now'));
+        await tester.ensureVisible(find.text('Transcribe now', skipOffstage: false));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Transcribe now'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pumpAndSettle();
