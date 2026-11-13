@@ -162,7 +162,7 @@ void familyIdentityTests() {
               as RenderRepaintBoundary;
       final image = await boundary.toImage(pixelRatio: 2);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('/downloads/family-consent-phone.png')
+      await File('${dir.path}/family-consent-phone.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     });
@@ -175,7 +175,7 @@ void familyIdentityTests() {
               as RenderRepaintBoundary;
       final image = await boundary.toImage(pixelRatio: 2);
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-      await File('/downloads/family-consent-details-phone.png')
+      await File('${dir.path}/family-consent-details-phone.png')
           .writeAsBytes(bytes!.buffer.asUint8List());
       image.dispose();
     });
