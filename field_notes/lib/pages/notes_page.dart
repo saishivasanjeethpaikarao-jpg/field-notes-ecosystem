@@ -114,7 +114,9 @@ class _NotesPageState extends State<NotesPage> {
     ];
     final snippet = n.transcript.isNotEmpty
         ? n.transcript
-        : (n.details.isNotEmpty ? n.details : 'Audio only - not transcribed yet.');
+        : (n.details.isNotEmpty
+              ? n.details
+              : 'Audio only - not transcribed yet.');
     return Container(
       key: Key('note-card-${n.id}'),
       margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
@@ -219,10 +221,7 @@ class _NotesPageState extends State<NotesPage> {
                 _pill(
                   n.durationSec > 0 ? formatDuration(n.durationSec) : 'unknown',
                 ),
-                for (final f in flags) ...[
-                  const SizedBox(width: 6),
-                  _pill(f),
-                ],
+                for (final f in flags) ...[const SizedBox(width: 6), _pill(f)],
                 const Spacer(),
                 if (canTranscribe)
                   IconButton(
@@ -296,8 +295,8 @@ class _NotesPageState extends State<NotesPage> {
     final base = h < 12
         ? 'Good morning'
         : h < 17
-            ? 'Good afternoon'
-            : 'Good evening';
+        ? 'Good afternoon'
+        : 'Good evening';
     final name = widget.profileName.trim();
     return name.isEmpty ? base : '$base, $name';
   }
@@ -323,7 +322,7 @@ class _NotesPageState extends State<NotesPage> {
                         children: [
                           Text('Field Notes', style: FnText.heading),
                           Text(
-                            'Every visit, remembered',
+                            'On this phone · not synced',
                             style: FnText.caption,
                           ),
                         ],
@@ -346,8 +345,14 @@ class _NotesPageState extends State<NotesPage> {
                         if (v == 'export') widget.onExport();
                       },
                       itemBuilder: (c) => const [
-                        PopupMenuItem(value: 'import', child: Text('Import notes')),
-                        PopupMenuItem(value: 'export', child: Text('Export notes')),
+                        PopupMenuItem(
+                          value: 'import',
+                          child: Text('Import notes'),
+                        ),
+                        PopupMenuItem(
+                          value: 'export',
+                          child: Text('Export notes'),
+                        ),
                       ],
                     ),
                   ],
@@ -361,7 +366,9 @@ class _NotesPageState extends State<NotesPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      DateFormat('EEEE, d MMMM').format(clock.now()).toUpperCase(),
+                      DateFormat('EEEE, d MMMM')
+                          .format(clock.now())
+                          .toUpperCase(),
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
@@ -404,7 +411,7 @@ class _NotesPageState extends State<NotesPage> {
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
                   child: Text(
                     _query.trim().isEmpty
-                        ? 'Your notes'
+                        ? 'On this phone'
                         : '${visible.length} match${visible.length == 1 ? '' : 'es'}',
                     style: const TextStyle(
                       fontSize: 17,
