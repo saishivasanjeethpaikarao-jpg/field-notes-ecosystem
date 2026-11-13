@@ -54,6 +54,9 @@
 //   model, hosted by Cloudflare; no separate vendor account or key).
 //   Retention/jurisdiction follow Cloudflare's own terms - not verified
 //   beyond their current docs.
+// - The finished transcript + summary are kept in the user's Durable Object
+//   for 24h (retry window) and then deleted (purge on each request, plus an
+//   alarm 24h after the write).
 
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
 const SUMMARY_INPUT_CHARS = 6000;
@@ -85,11 +88,48 @@ export class JobCoordinator {
     this.env = env;
   }
 
+  // Deletes finished-result records (transcript + summary) once their 24h
+  // retry window has passed. Runs on every begin, on every complete, and
+  // from a Durable Object alarm so a quiet account still gets cleaned up.
+  async purgeExpired() {
+    const st = this.ctx.storage;
+    if (!st.list) return;
+    const now = Date.now();
+    const all = await st.list({ prefix: 'idem:' });
+    for (const [k, v] of all) {
+      if (v && v.expires <= now) await st.delete(k);
+    }
+  }
+
+  // Points the single alarm at the earliest remaining expiry (never later
+  // than an earlier record needs). With no records left, clears it.
+  async scheduleNextPurge() {
+    const st = this.ctx.storage;
+    if (!st.list || !st.setAlarm) return;
+    const all = await st.list({ prefix: 'idem:' });
+    let next = Infinity;
+    for (const [, v] of all) {
+      if (v && typeof v.expires === 'number' && v.expires < next) next = v.expires;
+    }
+    if (next === Infinity) {
+      if (st.deleteAlarm) await st.deleteAlarm();
+      return;
+    }
+    await st.setAlarm(Math.max(next, Date.now()) + 60 * 1000);
+  }
+
+  async alarm() {
+    await this.purgeExpired();
+    await this.scheduleNextPurge();
+  }
+
   async fetch(request) {
     const url = new URL(request.url);
     const body = await request.json();
     const day = dayKey();
     if (url.pathname === '/begin') {
+      await this.purgeExpired();
+      await this.scheduleNextPurge();
       const { noteId, audioSeconds } = body;
       if (noteId) {
         const rec = await this.ctx.storage.get(`idem:${noteId}`);
@@ -127,6 +167,7 @@ export class JobCoordinator {
       }
       await this.ctx.storage.put(writes);
       if (body.noteId) await this.ctx.storage.delete(`inflight:${body.noteId}`);
+      if (body.noteId) await this.scheduleNextPurge();
       return Response.json({ ok: true });
     }
     if (url.pathname === '/charge') {
@@ -160,7 +201,7 @@ export class JobCoordinator {
       if (body.noteId) await this.ctx.storage.delete(`inflight:${body.noteId}`);
       return Response.json({ ok: true });
     }
-    // Device requests reuse the existing account object. Only hashes are stored.
+    // Device requests reuse the existing account object. Installation secrets are hashed; family email and Google subject are stored for access control.
     if (url.pathname.startsWith('/device-')) {
       const devices = (await this.ctx.storage.get('devices-v1')) || [];
       const now = Date.now();
@@ -170,24 +211,65 @@ export class JobCoordinator {
       const pending = devices.filter(d => d.state === 'pending');
       if (url.pathname === '/device-request') {
         const existing = devices.find(d => d.hash === body.hash);
-        if (existing) return Response.json({ status: existing.state });
+        // A verified identity (checked by the Worker before this call) is
+        // approved only when it is on the owner-managed allowlist. Owner
+        // rejection or owner revocation of this device is never overridden;
+        // a revocation caused by allowlist removal can be undone only by
+        // re-adding the member and a fresh verified sign-in.
+        let family = null;
+        if (body.identity) {
+          const allow = (await this.ctx.storage.get('allow-v1')) || [];
+          const entry = allow.find(a => (a.sub ? a.sub === body.identity.sub : a.email === body.identity.email));
+          if (entry && (!entry.afterSec || body.identity.iat > entry.afterSec)) {
+            if (!entry.sub) { entry.sub = body.identity.sub; await this.ctx.storage.put({ 'allow-v1': allow }); }
+            family = { sub: body.identity.sub, email: body.identity.email };
+          }
+        }
+        if (existing) {
+          // Explicit identity requests must not retain another account's access.
+          if (existing.state === 'approved' && body.identityAttempted && (!family || existing.sub !== family.sub)) {
+            await this.ctx.storage.delete(`itok:${existing.hash}`);
+            existing.state = 'pending'; delete existing.sub; delete existing.email;
+            await this.ctx.storage.put({ 'devices-v1': devices });
+          }
+          const upgradable = existing.state === 'pending' || (existing.state === 'revoked' && ['allowlist', 'signout'].includes(existing.revokedBy));
+          if (!family || !upgradable || (existing.afterSec && body.identity.iat <= existing.afterSec)) return Response.json({ status: existing.state, reason: body.identity && !family ? 'not-on-family-list' : undefined });
+          if (devices.filter(d => d.state === 'approved').length >= approvedLimit) return Response.json({ status: 'capacity' });
+          existing.state = 'approved'; existing.sub = family.sub; existing.email = family.email; delete existing.revokedBy;
+          await this.ctx.storage.put({ 'devices-v1': devices, [`itok:${existing.hash}`]: { created: now, label: existing.label, sub: family.sub } });
+          return Response.json({ status: 'approved' });
+        }
+        if (family) {
+          if (active.length >= approvedLimit) return Response.json({ status: 'capacity' });
+          const rec = { hash: body.hash, label: String(body.label || 'Field Notes phone').slice(0, 60), created: now, state: 'approved', sub: family.sub, email: family.email };
+          const terminal = devices.filter(d => d.state === 'revoked' || d.state === 'rejected').slice(-128);
+          await this.ctx.storage.put({ 'devices-v1': [...active, ...pending, ...terminal, rec], [`itok:${rec.hash}`]: { created: now, label: rec.label, sub: family.sub } });
+          return Response.json({ status: 'approved' });
+        }
         if (pending.length >= pendingLimit) return Response.json({ status: 'capacity' });
         const rec = { hash: body.hash, label: String(body.label || 'Field Notes phone').slice(0, 60), created: now, state: 'pending' };
         // Keep bounded terminal history so revoked/rejected phones keep a clear status.
         // Trimming history never restores the independently removed token.
         const terminal = devices.filter(d => d.state === 'revoked' || d.state === 'rejected').slice(-128);
         await this.ctx.storage.put({ 'devices-v1': [...active, ...pending, ...terminal, rec] });
-        return Response.json({ status: 'pending' });
+        return Response.json({ status: 'pending', reason: body.identity ? 'not-on-family-list' : undefined });
+      }
+      if (url.pathname === '/device-disconnect') {
+        const rec = devices.find(d => d.hash === body.hash);
+        await this.ctx.storage.delete(`itok:${body.hash}`);
+        if (rec) { rec.state = 'revoked'; rec.revokedBy = 'signout'; rec.afterSec = Math.floor(now / 1000); await this.ctx.storage.put({ 'devices-v1': devices }); }
+        return Response.json({ status: 'revoked' });
       }
       if (url.pathname === '/device-status') {
         const rec = devices.find(d => d.hash === body.hash);
         return Response.json({ status: rec?.state || 'not-requested' });
       }
-      if (url.pathname === '/device-list') return Response.json({ devices: devices.map(d => ({ id: d.hash, label: d.label, created: d.created, state: d.state })), approvedLimit });
+      if (url.pathname === '/device-list') return Response.json({ devices: devices.map(d => ({ id: d.hash, label: d.label, created: d.created, state: d.state, family: !!d.sub })), approvedLimit });
       if (url.pathname === '/device-decide') {
         const rec = devices.find(d => d.hash === body.id);
         if (!rec) return Response.json({ status: 'not-found' });
         if (body.action === 'approve') {
+          if (this.env.LEGACY_ENROLLMENT_ENABLED !== 'true') return Response.json({ status: 'family-sign-in-required' });
           if (rec.state !== 'approved' && active.length >= approvedLimit) return Response.json({ status: 'capacity' });
           rec.state = 'approved';
           await this.ctx.storage.put({ [`itok:${rec.hash}`]: { created: now, label: rec.label } });
@@ -199,7 +281,39 @@ export class JobCoordinator {
         return Response.json({ status: rec.state });
       }
     }
+    if (url.pathname.startsWith('/allow-')) {
+      const allow = (await this.ctx.storage.get('allow-v1')) || [];
+      if (url.pathname === '/allow-list') return Response.json({ members: allow.map(a => ({ email: a.email, signedIn: !!a.sub })), limit: MAX_ALLOWLIST });
+      if (url.pathname === '/allow-add') {
+        if (allow.some(a => a.email === body.email)) return Response.json({ status: 'exists' });
+        if (allow.length >= MAX_ALLOWLIST) return Response.json({ status: 'capacity' });
+        const removed = await this.ctx.storage.get(`allow-removed:${body.email}`);
+        allow.push({ email: body.email, added: Date.now(), ...(removed ? { afterSec: removed } : {}) });
+        await this.ctx.storage.put({ 'allow-v1': allow });
+        return Response.json({ status: 'added' });
+      }
+      if (url.pathname === '/allow-remove') {
+        const entry = allow.find(a => a.email === body.email);
+        if (!entry) return Response.json({ status: 'not-found' });
+        await this.ctx.storage.put({ 'allow-v1': allow.filter(a => a !== entry), [`allow-removed:${body.email}`]: Math.floor(Date.now() / 1000) });
+        // Revoke every device approved through this identity right now, not
+        // only future enrollments. The token record is deleted, so the
+        // phone's next transcription call is refused.
+        const devs = (await this.ctx.storage.get('devices-v1')) || [];
+        let revoked = 0;
+        for (const d of devs) {
+          if (d.state === 'approved' && d.sub && ((entry.sub && d.sub === entry.sub) || d.email === entry.email)) {
+            d.state = 'revoked'; d.revokedBy = 'allowlist'; revoked++;
+            await this.ctx.storage.delete(`itok:${d.hash}`);
+          }
+        }
+        await this.ctx.storage.put({ 'devices-v1': devs });
+        return Response.json({ status: 'removed', revoked });
+      }
+      return Response.json({ status: 'invalid' });
+    }
     if (url.pathname === '/enroll-new') {
+      if (this.env.LEGACY_ENROLLMENT_ENABLED !== 'true') return Response.json({ kind: 'disabled' });
       const code = generateEnrollCode();
       const hash = await sha256Hex(code);
       await this.ctx.storage.put({
@@ -214,6 +328,7 @@ export class JobCoordinator {
       return Response.json({ code, expires: Date.now() + ENROLL_CODE_TTL_MS });
     }
     if (url.pathname === '/enroll-redeem') {
+      if (this.env.LEGACY_ENROLLMENT_ENABLED !== 'true') return Response.json({ kind: 'disabled' });
       const code = String(body.code || '').trim().toUpperCase();
       const hash = await sha256Hex(code);
       const key = `ecode:${hash}`;
@@ -240,6 +355,12 @@ export class JobCoordinator {
     }
     if (url.pathname === '/token-check') {
       const rec = await this.ctx.storage.get(`itok:${body.tokenHash}`);
+      if (rec && rec.sub) {
+        // Identity-approved device: still valid only while that Google
+        // subject remains on the allowlist (fail closed).
+        const allow = (await this.ctx.storage.get('allow-v1')) || [];
+        if (!allow.some(a => a.sub === rec.sub)) return Response.json({ ok: false });
+      }
       return Response.json({ ok: !!rec });
     }
     if (url.pathname === '/token-revoke') {
@@ -502,6 +623,113 @@ export async function summarize(env, transcript) {
   return (result.response || '').trim();
 }
 
+
+// ---------------------------------------------------------------------------
+// Family Google-identity allowlist.
+//
+// A device may be approved automatically only when its request carries a
+// Google ID token that this Worker verifies itself (signature against
+// Google's published keys, issuer, audience, authorized party, expiry,
+// issue time, nonce, verified email) AND the verified identity is on the
+// owner-managed allowlist stored in the Durable Object. The allowlist starts
+// empty, so nobody is auto-approved until the owner adds addresses.
+// Criteria follow Google's server-side ID token guidance
+// (developers.google.com/identity/gsi/web/guides/verify-google-id-token and
+// developers.google.com/identity/openid-connect/openid-connect).
+// Tokens, emails and subjects are never logged.
+// ---------------------------------------------------------------------------
+const GOOGLE_JWKS_URL = 'https://www.googleapis.com/oauth2/v3/certs';
+const GOOGLE_ISSUERS = ['accounts.google.com', 'https://accounts.google.com'];
+const MAX_ALLOWLIST = 20;
+const googleKeyCache = { keys: null, expiresAt: 0, lastFetchAt: 0 };
+
+function listFromEnv(value) {
+  return String(value || '').split(',').map(v => v.trim()).filter(Boolean);
+}
+
+function b64urlBytes(text) {
+  const b64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function b64urlJson(text) {
+  return JSON.parse(new TextDecoder().decode(b64urlBytes(text)));
+}
+
+// Google's signing keys rotate; honor Cache-Control max-age (bounded), and
+// refetch at most once a minute when a token names an unknown key id.
+export async function getGoogleKeys({ force = false, fetchImpl = fetch, now = Date.now() } = {}) {
+  if (!force && googleKeyCache.keys && now < googleKeyCache.expiresAt) return googleKeyCache.keys;
+  if (force && now - googleKeyCache.lastFetchAt < 60000 && googleKeyCache.keys) return googleKeyCache.keys;
+  googleKeyCache.lastFetchAt = now;
+  const response = await fetchImpl(GOOGLE_JWKS_URL, { headers: { Accept: 'application/json' } });
+  if (!response.ok) throw new Error('keys-unavailable');
+  const data = await response.json();
+  if (!data || !Array.isArray(data.keys) || data.keys.length === 0) throw new Error('keys-unavailable');
+  const maxAge = Number(/max-age=(\d+)/i.exec(response.headers.get('Cache-Control') || '')?.[1]);
+  const ttl = Math.min(86400, Math.max(0, Number.isFinite(maxAge) ? maxAge : 3600));
+  googleKeyCache.keys = data.keys;
+  googleKeyCache.expiresAt = now + ttl * 1000;
+  return data.keys;
+}
+
+export function resetGoogleKeyCache() {
+  googleKeyCache.keys = null;
+  googleKeyCache.expiresAt = 0;
+  googleKeyCache.lastFetchAt = 0;
+}
+
+// Returns { sub, email, hd, iat } for a valid token, or throws Error(code). Every
+// failure is a rejection (fail closed). `getKeys(force)` is injectable for
+// tests.
+export async function verifyGoogleIdToken(token, opts) {
+  const { audiences, authorizedParties = [], nonce, now = Date.now(), maxAgeSeconds = 3600, getKeys = (force) => getGoogleKeys({ force }) } = opts;
+  if (typeof token !== 'string' || token.length < 20 || token.length > 4096) throw new Error('malformed');
+  if (!audiences || audiences.length === 0) throw new Error('not-configured');
+  if (typeof nonce !== 'string' || !nonce) throw new Error('nonce-required');
+  const parts = token.split('.');
+  if (parts.length !== 3 || parts.some(p => !/^[A-Za-z0-9_-]+$/.test(p))) throw new Error('malformed');
+  let header; let claims;
+  try { header = b64urlJson(parts[0]); claims = b64urlJson(parts[1]); } catch (_) { throw new Error('malformed'); }
+  if (!header || header.alg !== 'RS256' || typeof header.kid !== 'string') throw new Error('bad-algorithm');
+  if (!claims || typeof claims !== 'object') throw new Error('malformed');
+  let keys = await getKeys(false);
+  let jwk = keys.find(k => k.kid === header.kid && k.kty === 'RSA');
+  if (!jwk) {
+    keys = await getKeys(true);
+    jwk = keys.find(k => k.kid === header.kid && k.kty === 'RSA');
+  }
+  if (!jwk) throw new Error('unknown-key');
+  const key = await crypto.subtle.importKey('jwk', { kty: 'RSA', n: jwk.n, e: jwk.e, alg: 'RS256', ext: true }, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['verify']);
+  const ok = await crypto.subtle.verify('RSASSA-PKCS1-v1_5', key, b64urlBytes(parts[2]), new TextEncoder().encode(parts[0] + '.' + parts[1]));
+  if (!ok) throw new Error('bad-signature');
+  const nowSec = Math.floor(now / 1000);
+  if (!GOOGLE_ISSUERS.includes(claims.iss)) throw new Error('bad-issuer');
+  if (typeof claims.aud !== 'string' || !audiences.includes(claims.aud)) throw new Error('bad-audience');
+  if (claims.azp !== undefined && (typeof claims.azp !== 'string' || ![...audiences, ...authorizedParties].includes(claims.azp))) throw new Error('bad-party');
+  if (!Number.isInteger(claims.exp) || nowSec >= claims.exp) throw new Error('expired');
+  if (!Number.isInteger(claims.iat) || claims.iat > nowSec + 60 || nowSec - claims.iat > maxAgeSeconds) throw new Error('bad-issue-time');
+  if (claims.nonce !== nonce) throw new Error('bad-nonce');
+  if (typeof claims.sub !== 'string' || !/^[\x21-\x7e]{1,255}$/.test(claims.sub)) throw new Error('bad-subject');
+  const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+  const verified = claims.email_verified === true || claims.email_verified === 'true';
+  if (!email || !verified || email.length > 254) throw new Error('email-unverified');
+  // Google is authoritative only for gmail.com addresses, or verified
+  // addresses of a Google Workspace/Cloud domain (hd present).
+  const hd = typeof claims.hd === 'string' ? claims.hd.toLowerCase() : '';
+  if (!email.endsWith('@gmail.com') && !hd) throw new Error('not-authoritative');
+  return { sub: claims.sub, email, hd, iat: claims.iat };
+}
+
+export function normalizeAllowEmail(value) {
+  const email = String(value || '').trim().toLowerCase();
+  if (email.length > 254 || !/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) return '';
+  return email;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -511,27 +739,53 @@ export default {
     if (url.pathname === '/manage' && request.method === 'GET') {
       return new Response(MANAGE_PAGE, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Security-Policy': "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'", 'X-Content-Type-Options': 'nosniff' } });
     }
-    if (['/v1/device/request', '/v1/device/status', '/v1/admin/devices', '/v1/admin/device'].includes(url.pathname) && request.method === 'POST') {
+    if (['/v1/device/request', '/v1/device/status', '/v1/device/disconnect', '/v1/admin/devices', '/v1/admin/device', '/v1/admin/allow'].includes(url.pathname) && request.method === 'POST') {
       const admin = url.pathname.startsWith('/v1/admin/');
       if (!env.JOB_COORDINATOR || (admin && !checkAdmin(request, env))) return Response.json({ status: 'unavailable' }, { status: 404 });
       if (!admin && env.RATE_LIMITER) {
         const rate = await env.RATE_LIMITER.limit({ key: 'device:' + (request.headers.get('CF-Connecting-IP') || 'unknown') });
         if (!rate.success) return Response.json({ status: 'rate-limited' }, { status: 429 });
       }
-      const bounded = await readBoundedBody(request, 2048);
+      const bounded = await readBoundedBody(request, 6144);
       if (bounded.tooLarge) return Response.json({ status: 'invalid' }, { status: 400 });
       let body;
       try { body = JSON.parse(new TextDecoder().decode(bounded.bytes)); } catch (_) { return Response.json({ status: 'invalid' }, { status: 400 }); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) return Response.json({ status: 'invalid' }, { status: 400 });
       if (!admin && !/^[a-f0-9]{64}$/.test(String(body.secret || ''))) return Response.json({ status: 'invalid' }, { status: 400 });
       const account = env.JOB_COORDINATOR.get(env.JOB_COORDINATOR.idFromName('account'));
-      const route = url.pathname === '/v1/device/request' ? '/device-request' : url.pathname === '/v1/device/status' ? '/device-status' : url.pathname === '/v1/admin/devices' ? '/device-list' : '/device-decide';
+      if (url.pathname === '/v1/admin/allow') {
+        const action = String(body.action || '');
+        const email = normalizeAllowEmail(body.email);
+        if (!['list', 'add', 'remove'].includes(action) || (action !== 'list' && !email)) return Response.json({ status: 'invalid' }, { status: 400 });
+        const r = await account.fetch('https://coordinator.internal/allow-' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+        return new Response(r.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
+      }
+      const route = url.pathname === '/v1/device/request' ? '/device-request' : url.pathname === '/v1/device/status' ? '/device-status' : url.pathname === '/v1/device/disconnect' ? '/device-disconnect' : url.pathname === '/v1/admin/devices' ? '/device-list' : '/device-decide';
       const input = admin ? { id: String(body.id || ''), action: String(body.action || '') } : { hash: await sha256Hex('Bearer ' + body.secret), label: body.label };
+      let identityReason;
+      if (!admin && route === '/device-request' && body.idToken !== undefined) {
+        // Require Google's signed nonce to equal the supplied secret's hash.
+        // This is not hardware attestation; native nonce behavior is unverified.
+        input.identityAttempted = true;
+        try {
+          input.identity = await verifyGoogleIdToken(body.idToken, {
+            audiences: listFromEnv(env.GOOGLE_AUDIENCES),
+            authorizedParties: listFromEnv(env.GOOGLE_AUTHORIZED_PARTIES),
+            nonce: input.hash,
+          });
+        } catch (e) {
+          identityReason = e.message === 'keys-unavailable' ? 'identity-unavailable' : 'identity-invalid';
+        }
+      }
       const response = await account.fetch('https://coordinator.internal' + route, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+      if (identityReason) {
+        const data = await response.json();
+        return Response.json({ ...data, reason: identityReason }, { headers: { 'Cache-Control': 'no-store' } });
+      }
       return new Response(response.body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } });
     }
     // Enrollment: a one-time family code becomes this phone's own bearer
-    // token. No account, no signup, no personal data.
+    // token. Disabled for new enrollments when family-only identity is configured.
     if (url.pathname === '/v1/enroll' && request.method === 'POST') {
       if (env.RATE_LIMITER) {
         const { success } = await env.RATE_LIMITER.limit({ key: 'enroll' });
@@ -599,6 +853,7 @@ export default {
         body: '{}',
       });
       const data = await resp.json();
+      if (data.kind === 'disabled') return Response.json({ status: 'family-sign-in-required' }, { status: 403 });
       return Response.json({ status: 'ok', code: data.code, expiresAt: data.expires });
     }
     if (url.pathname === '/v1/admin/revoke' && request.method === 'POST') {
@@ -773,9 +1028,11 @@ export default {
 };
 
 
-const MANAGE_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Field Notes device access</title><style>body{font:17px system-ui;max-width:660px;margin:32px auto;padding:20px;color:#173a24}input,button{font:inherit;padding:12px;margin:6px 0;max-width:100%;box-sizing:border-box}input{width:100%}article{border-top:1px solid #ccc;padding:16px 0}button{margin-right:8px}small{display:block;color:#555}</style><h1>Field Notes device access</h1><p>Approve only a phone you recognize and whose user agreed to cloud transcription. Names are supplied by the requesting phone, not verified identities. Audio is never sent by requesting access.</p><label>Owner admin credential<input id="credential" type="password" autocomplete="off"></label><button id="load">Sign in / Refresh devices</button><p id="status" role="status"></p><section id="devices"></section><script>
+const MANAGE_PAGE = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Field Notes device access</title><style>body{font:17px system-ui;max-width:660px;margin:32px auto;padding:20px;color:#173a24}input,button{font:inherit;padding:12px;margin:6px 0;max-width:100%;box-sizing:border-box}input{width:100%}article{border-top:1px solid #ccc;padding:16px 0}button{margin-right:8px}small{display:block;color:#555}</style><h1>Field Notes device access</h1><p>Approve only a phone you recognize and whose user agreed to cloud transcription. Names are supplied by the requesting phone, not verified identities. Audio is never sent by requesting access.</p><label>Owner admin credential<input id="credential" type="password" autocomplete="off"></label><button id="load">Sign in / Refresh devices</button><p id="status" role="status"></p><h2>Family Google accounts</h2><p>Only listed Google accounts can connect a new phone. Adding an email does not upload audio. Removing one revokes phones connected through that account. Existing separate legacy credentials are not removed here.</p><form id="add-member"><label>Google account email<input id="member-email" type="email" maxlength="254" required autocomplete="off"></label><button>Add family account</button></form><section id="members"></section><h2>Phones</h2><section id="devices"></section><script>
 let admin='';const status=document.getElementById('status');
 async function api(path,body){const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+admin},body:JSON.stringify(body)});if(!r.ok)throw Error('Could not authenticate or reach the service.');return r.json()}
-async function load(){try{admin=document.getElementById('credential').value||admin;document.getElementById('credential').value='';const d=await api('/v1/admin/devices',{});status.textContent='Approved-device limit: '+d.approvedLimit+'. Shared daily free capacity is unchanged.';const list=document.getElementById('devices');list.replaceChildren();for(const dev of d.devices){const a=document.createElement('article');const t=document.createElement('strong');t.textContent=dev.label;a.append(t);const p=document.createElement('small');p.textContent=dev.state+' | Requested '+new Date(dev.created).toLocaleString();a.append(p);for(const action of (dev.state==='pending'?['approve','reject']:dev.state==='approved'?['revoke']:[])){const b=document.createElement('button');b.textContent=action[0].toUpperCase()+action.slice(1);b.onclick=async()=>{if(!confirm(action+' access for '+dev.label+'? Only do this if you recognize this phone.'))return;try{const result=await api('/v1/admin/device',{id:dev.id,action});if(result.status==='capacity'){status.textContent='Device limit reached. Revoke an unused device first.';return}await load()}catch(e){status.textContent=e.message}};a.append(b)}list.append(a)}if(!d.devices.length)list.textContent='No devices have requested access.'}catch(e){admin='';status.textContent=e.message}}
+async function load(){try{admin=document.getElementById('credential').value||admin;document.getElementById('credential').value='';await loadMembers();const d=await api('/v1/admin/devices',{});status.textContent='Approved-device limit: '+d.approvedLimit+'. Shared daily free capacity is unchanged.';const list=document.getElementById('devices');list.replaceChildren();for(const dev of d.devices){const a=document.createElement('article');const t=document.createElement('strong');t.textContent=dev.label;a.append(t);const p=document.createElement('small');p.textContent=dev.state+' | Requested '+new Date(dev.created).toLocaleString();a.append(p);for(const action of (dev.state==='pending'?['approve','reject']:dev.state==='approved'?['revoke']:[])){const b=document.createElement('button');b.textContent=action[0].toUpperCase()+action.slice(1);b.onclick=async()=>{if(!confirm(action+' access for '+dev.label+'? Only do this if you recognize this phone.'))return;try{const result=await api('/v1/admin/device',{id:dev.id,action});if(result.status==='capacity'){status.textContent='Device limit reached. Revoke an unused device first.';return}await load()}catch(e){status.textContent=e.message}};a.append(b)}list.append(a)}if(!d.devices.length)list.textContent='No devices have requested access.'}catch(e){admin='';status.textContent=e.message}}
+async function loadMembers(){const d=await api('/v1/admin/allow',{action:'list'});const list=document.getElementById('members');list.replaceChildren();for(const member of d.members){const a=document.createElement('article');const label=document.createElement('strong');label.textContent=member.email;a.append(label);const info=document.createElement('small');info.textContent=member.signedIn?'Google identity connected':'Waiting for Google sign-in';a.append(info);const b=document.createElement('button');b.textContent='Remove';b.onclick=async()=>{if(!confirm('Remove '+member.email+' and revoke its connected phones?'))return;try{const r=await api('/v1/admin/allow',{action:'remove',email:member.email});await load();status.textContent='Family account removed. Connected phones revoked: '+(r.revoked||0)+'.'}catch(e){status.textContent=e.message}};a.append(b);list.append(a)}if(!d.members.length)list.textContent='No family accounts added. New phones cannot connect.'}
+document.getElementById('add-member').onsubmit=async event=>{event.preventDefault();if(!admin){status.textContent='Sign in with the owner credential first.';return}const email=document.getElementById('member-email').value.trim();if(!confirm('Allow '+email+' to connect phones for cloud transcription?'))return;try{const r=await api('/v1/admin/allow',{action:'add',email});if(r.status==='capacity'){status.textContent='Family account limit reached. Remove an unused account first.';return}if(!['added','exists'].includes(r.status))throw Error('Account was not added. Check the email and try again.');document.getElementById('member-email').value='';await load()}catch(e){status.textContent=e.message}};
 document.getElementById('load').onclick=load;
 </script></html>`;
