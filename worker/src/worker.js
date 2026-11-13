@@ -1,3 +1,5 @@
+import {Buffer} from 'node:buffer';
+import {geminiCoordinator,geminiRoute} from './gemini_routes.js';
 // Field Notes private transcription service (Cloudflare Worker).
 //
 // What this does: accepts one audio recording per POST from the Field Notes
@@ -125,8 +127,23 @@ export class JobCoordinator {
 
   async fetch(request) {
     const url = new URL(request.url);
+    if(url.pathname==='/gemini-encode'){
+      const encode=async()=>{
+        const {bytes,tooLarge}=await readBoundedBody(request,9600044);
+        if(tooLarge||!bytes.length)return new Response('invalid',{status:400});
+        const digest=Buffer.from(await crypto.subtle.digest('SHA-256',bytes)).toString('hex');
+        const encoded=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength).toString('base64');
+        return new Response(encoded,{headers:{'X-Chunk-SHA256':digest}});
+      };
+      return this.ctx.blockConcurrencyWhile ? this.ctx.blockConcurrencyWhile(encode) : encode();
+    }
     const body = await request.json();
     const day = dayKey();
+    if (url.pathname.startsWith('/gemini-')) {
+      const act=()=>geminiCoordinator(this.ctx.storage,url.pathname,body);
+      const result = await (this.ctx.blockConcurrencyWhile ? this.ctx.blockConcurrencyWhile(act) : act());
+      if (result) {await this.scheduleNextPurge();return Response.json(result);}
+    }
     if (url.pathname === '/begin') {
       await this.purgeExpired();
       await this.scheduleNextPurge();
@@ -404,8 +421,6 @@ async function sha256Hex(text) {
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
 }
-const SUMMARY_MODEL = '@cf/meta/llama-3.2-3b-instruct';
-const NOVA_MODEL = '@cf/deepgram/nova-3';
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
 
 export function checkAuth(request, env) {
@@ -553,74 +568,39 @@ function toBase64(bytes) {
   return btoa(bin);
 }
 
-async function transcribe(env, bytes) {
-  // Primary: nova-3 with speaker separation. The diarize/detect_language
-  // params follow Cloudflare's Workers AI docs for this model; until the
-  // first live call verifies them, any failure falls back to whisper and the
-  // result honestly says speakers were not separated.
-  // nova-3's official binding shape (cloudflare-docs DeepgramNova code
-  // component): audio.body is a ReadableStream, and the call must pass
-  // { returnRawResponse: true } - the response is Deepgram's raw JSON.
-  try {
-    const stream = new ReadableStream({
-      start(c) {
-        c.enqueue(bytes);
-        c.close();
-      },
-    });
-    const resp = await env.AI.run(
-      NOVA_MODEL,
-      {
-        audio: { body: stream, contentType: 'audio/wav' },
-        diarize: true,
-        detect_language: true,
-        smart_format: true,
-      },
-      { returnRawResponse: true }
-    );
-    if (!resp.ok) throw new Error(`nova-3 HTTP ${resp.status}`);
-    const result = await resp.json();
-    const { text, speakers } = formatSpeakers(result);
-    if (text) return { text, speakers, engine: 'nova-3' };
-    throw new Error('nova-3 returned no text');
-  } catch (e) {
-    console.error('nova-3 failed, falling back to whisper:', e && e.message);
-    try {
-      const result = await env.AI.run(WHISPER_MODEL, {
-        audio: toBase64(bytes),
-      });
-      return {
-        text: (result.text || '').trim(),
-        speakers: false,
-        engine: 'whisper-large-v3-turbo',
-      };
-    } catch (e2) {
-      console.error('whisper fallback failed:', e2 && e2.message);
-      throw e2;
-    }
-  }
+async function transcribe(env, bytes, language = 'auto') {
+  // One multilingual engine, no silent second model call. Auto omits the
+  // language hint entirely; a manual hint is an optional recovery tool.
+  const input = {
+    audio: toBase64(bytes),
+    task: 'transcribe',
+    vad_filter: true,
+    condition_on_previous_text: false,
+  };
+  if (language !== 'auto') input.language = language;
+  const result = await env.AI.run(WHISPER_MODEL, input);
+  return {
+    text: (result.text || '').trim(),
+    speakers: false,
+    engine: 'whisper-large-v3-turbo',
+    requestedLanguage: language,
+  };
 }
 
-// One or two plain lines: what was seen and what needs doing. The transcript
-// is always kept verbatim; the summary is a reading aid, never a
-// replacement. Failures here must not lose the transcript.
-export async function summarize(env, transcript) {
-  const result = await env.AI.run(SUMMARY_MODEL, {
-    messages: [
-      {
-        role: 'system',
-        content:
-          'You summarize field visit notes for an agriculture scientist. ' +
-          'Write 1-2 short plain sentences in English: what was observed and ' +
-          'any action mentioned (spray, irrigate, order, visit, call). ' +
-          'Keep every name, quantity, rate and date exactly as spoken. ' +
-          'No advice, no additions, no pleasantries.',
-      },
-      { role: 'user', content: transcript },
-    ],
-    max_tokens: 120,
-  });
-  return (result.response || '').trim();
+// Generative summaries are suspended after a real wrong-language incident
+// produced invented dates, places, quantities and advice. Audio and speech
+// transcripts remain unchanged. This is a deliberate feature restriction,
+// not a claim that an empty summary validates the transcript.
+export async function summarize(_env, _transcript) {
+  return '';
+}
+
+export function safeTranscriptPayload(payload) {
+  return {
+    ...payload,
+    summary: '',
+    summaryStatus: 'disabled-for-safety',
+  };
 }
 
 
@@ -762,6 +742,11 @@ export default {
       }
       const route = url.pathname === '/v1/device/request' ? '/device-request' : url.pathname === '/v1/device/status' ? '/device-status' : url.pathname === '/v1/device/disconnect' ? '/device-disconnect' : url.pathname === '/v1/admin/devices' ? '/device-list' : '/device-decide';
       const input = admin ? { id: String(body.id || ''), action: String(body.action || '') } : { hash: await sha256Hex('Bearer ' + body.secret), label: body.label };
+      if(!admin && (route==='/device-disconnect'||(route==='/device-request'&&body.idToken!==undefined))){
+        const user=env.JOB_COORDINATOR.get(env.JOB_COORDINATOR.idFromName(input.hash));
+        const clear=await user.fetch('https://coordinator.internal/gemini-forget-consent',{method:'POST',body:'{}'});
+        if(!clear.ok)return Response.json({status:'unavailable'},{status:503});
+      }
       let identityReason;
       if (!admin && route === '/device-request' && body.idToken !== undefined) {
         // Require Google's signed nonce to equal the supplied secret's hash.
@@ -878,6 +863,7 @@ export default {
       });
       return Response.json({ status: 'ok' });
     }
+    if (url.pathname.startsWith('/v1/gemini/')) return geminiRoute(request,env,{isAuthorized,sha256Hex,readBoundedBody,wavDurationSeconds});
     if (url.pathname !== '/v1/transcribe' || request.method !== 'POST') {
       return Response.json(
         { status: 'failed', error: 'Not found' },
@@ -900,6 +886,10 @@ export default {
           { status: 429 }
         );
       }
+    }
+    const language = request.headers.get('X-Audio-Language') || 'auto';
+    if (!['auto', 'te', 'hi', 'en'].includes(language)) {
+      return Response.json({status:'failed', error:'Unsupported speech language setting.'}, {status:400});
     }
     const authHeader = request.headers.get('Authorization');
     const tokenHash = await sha256Hex(authHeader);
@@ -956,7 +946,7 @@ export default {
     const beginResp = await doCall('/begin', { noteId, audioSeconds });
     const begin = await beginResp.json();
     if (begin.kind === 'done') {
-      return Response.json(begin.payload, { status: 200 });
+      return Response.json(safeTranscriptPayload(begin.payload), { status: 200 });
     }
     if (begin.kind === 'inflight') {
       return Response.json(
@@ -987,7 +977,7 @@ export default {
       );
     }
     try {
-      const out = await transcribe(env, bytes);
+      const out = await transcribe(env, bytes, language);
       if (!out.text) {
         await doCall('/fail', { noteId, audioSeconds }).catch(() => {});
         return Response.json(
@@ -995,18 +985,14 @@ export default {
           { status: 422 }
         );
       }
-      let summary = '';
-      try {
-        summary = await summarize(env, out.text.slice(0, SUMMARY_INPUT_CHARS));
-      } catch (_) {
-        summary = ''; // transcript alone is still a good result
-      }
       const payload = {
         status: 'done',
         text: out.text,
-        summary,
+        summary: '',
+        summaryStatus: 'disabled-for-safety',
         speakers: out.speakers,
         engine: out.engine,
+        requestedLanguage: out.requestedLanguage,
       };
       try {
         await doCall('/complete', { noteId, audioSeconds, payload });

@@ -17,6 +17,8 @@ class TranscriptResult {
   final String providerId;
   final bool? speakersSeparated;
   final String engine;
+  final String requestedLanguage;
+  final int retryAfterSeconds;
 
   const TranscriptResult({
     required this.status,
@@ -26,6 +28,8 @@ class TranscriptResult {
     this.error,
     this.speakersSeparated,
     this.engine = '',
+    this.requestedLanguage = 'unknown',
+    this.retryAfterSeconds = 45,
   });
 
   Map<String, dynamic> toJson() => {
@@ -36,6 +40,8 @@ class TranscriptResult {
     'error': error,
     'speakersSeparated': speakersSeparated,
     'engine': engine,
+    'requestedLanguage': requestedLanguage,
+    'retryAfterSeconds': retryAfterSeconds,
   };
 
   static TranscriptResult fromJson(Map<String, dynamic> j) => TranscriptResult(
@@ -49,6 +55,8 @@ class TranscriptResult {
     error: j['error'] as String?,
     speakersSeparated: j['speakersSeparated'] as bool?,
     engine: j['engine'] as String? ?? '',
+    requestedLanguage: j['requestedLanguage'] as String? ?? 'unknown',
+    retryAfterSeconds: j['retryAfterSeconds'] as int? ?? 45,
   );
 }
 

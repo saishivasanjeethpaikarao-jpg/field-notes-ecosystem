@@ -224,6 +224,8 @@ void familyIdentityTests() {
       fail = false;
       await t.runAsync(() => t.tap(find.text('Unlink this phone')));
       await t.pumpAndSettle();
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 150)));
+      await t.pumpAndSettle();
       expect(disconnectCalls, 2);
       expect(secure['cloud_bearer_token'], isNull);
     },

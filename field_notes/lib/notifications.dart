@@ -64,7 +64,11 @@ class FieldNotesNotifications {
   /// says 'reminder', never a precise-alarm promise.
   ///
   /// [when] must be in the future; past times are refused with false.
-  Future<bool> scheduleNoteReminder(int notificationId, String noteTitle, DateTime when) {
+  Future<bool> scheduleNoteReminder(
+    int notificationId,
+    String noteTitle,
+    DateTime when,
+  ) {
     if (!when.isAfter(DateTime.now())) return Future.value(false);
     if (debugSink != null) {
       debugSink!('Reminder set', '$noteTitle - ${_formatWhen(when)}');
@@ -116,12 +120,11 @@ class FieldNotesNotifications {
     if (_tzReady) return;
     tz_data.initializeTimeZones();
     final off = DateTime.now().timeZoneOffset;
-    tz.setLocalLocation(tz.Location(
-      'device',
-      [off.inMilliseconds],
-      [0],
-      [tz.TimeZone(off.inMilliseconds, isDst: false, abbreviation: 'LOC')],
-    ));
+    tz.setLocalLocation(
+      tz.Location('device', [off.inMilliseconds], [0], [
+        tz.TimeZone(off.inMilliseconds, isDst: false, abbreviation: 'LOC'),
+      ]),
+    );
     _tzReady = true;
   }
 

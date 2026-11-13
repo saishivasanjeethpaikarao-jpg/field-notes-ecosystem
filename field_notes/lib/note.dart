@@ -1,12 +1,13 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:path_provider/path_provider.dart';
 
 /// One field note: the audio plus everything derived from it.
 ///
-/// Transcript bookkeeping: [originalTranscript] is the raw on-device
-/// transcription, kept verbatim so corrections never destroy the source.
+/// Transcript bookkeeping: [originalTranscript] is the latest raw speech
+/// result, kept verbatim while editing. Earlier runs stay in history.
 /// [transcript] is the current text the user sees, shares and exports -
 /// equal to the original until the user edits it in the review screen.
 /// [details] is anything the user added by hand ("also ordered 2 bags of
@@ -27,6 +28,22 @@ class Note {
   /// review screen - the full transcript is always kept verbatim. Empty
   /// when no summary exists yet.
   String summary;
+
+  /// Historical AI drafts retained when a deliberate new transcription runs.
+  /// Never used as the current transcript's summary or as a calendar fact.
+  List<String> previousGeneratedSummaries;
+  String transcriptionProvider;
+  String transcriptionLanguage;
+  List<String> previousTranscripts;
+
+  /// Persisted before upload so automatic retries keep the same server job.
+  /// A deliberate new run gets a new key, not a stale cached transcript.
+  String speechRequestId;
+  String speechRequestLanguage;
+  String speechJobProvider;
+  bool speechJobCanceled;
+  String speechProgress;
+  String speechPartialTranscript;
   bool? speakersSeparated;
   String transcriptionEngine;
   bool reviewed;
@@ -47,17 +64,61 @@ class Note {
     this.originalTranscript = '',
     this.details = '',
     this.summary = '',
+    List<String>? previousGeneratedSummaries,
+    this.transcriptionProvider = '',
+    this.transcriptionLanguage = 'unknown',
+    List<String>? previousTranscripts,
+    this.speechRequestId = '',
+    this.speechRequestLanguage = 'auto',
+    this.speechJobProvider = '',
+    this.speechJobCanceled = false,
+    this.speechProgress = '',
+    this.speechPartialTranscript = '',
     this.speakersSeparated,
     this.transcriptionEngine = '',
     this.reviewed = false,
     this.recovered = false,
     this.reminderAt,
-  });
+  }) : previousGeneratedSummaries = previousGeneratedSummaries ?? [],
+       previousTranscripts = previousTranscripts ?? [];
+
+  void startSpeechRequest(String language) {
+    speechRequestId =
+        'speech-${DateTime.now().microsecondsSinceEpoch}-'
+        '${Random.secure().nextInt(1 << 32).toRadixString(16)}';
+    speechRequestLanguage = language;
+  }
 
   /// True once the user changed the transcribed text. The original stays in
   /// [originalTranscript] and can be viewed from the review screen.
   bool get isEdited =>
       originalTranscript.isNotEmpty && transcript != originalTranscript;
+
+  /// Applies a new speech result without carrying a stale AI draft forward.
+  /// Historical drafts and original audio are retained, never auto-corrected.
+  void applySpeechResult({
+    required String text,
+    required String engine,
+    required String provider,
+    String language = 'unknown',
+    bool? speakers,
+  }) {
+    if (summary.isNotEmpty) {
+      previousGeneratedSummaries.add(summary);
+      summary = '';
+    }
+    for (final old in [originalTranscript, transcript]) {
+      if (old.isNotEmpty && old != text && !previousTranscripts.contains(old))
+        previousTranscripts.add(old);
+    }
+    transcript = text;
+    originalTranscript = text;
+    transcriptionEngine = engine;
+    transcriptionProvider = provider;
+    transcriptionLanguage = language;
+    speakersSeparated = speakers;
+    reviewed = false;
+  }
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -69,6 +130,16 @@ class Note {
     'originalTranscript': originalTranscript,
     'details': details,
     'summary': summary,
+    'previousGeneratedSummaries': previousGeneratedSummaries,
+    'transcriptionProvider': transcriptionProvider,
+    'transcriptionLanguage': transcriptionLanguage,
+    'previousTranscripts': previousTranscripts,
+    'speechRequestId': speechRequestId,
+    'speechRequestLanguage': speechRequestLanguage,
+    'speechJobProvider': speechJobProvider,
+    'speechJobCanceled': speechJobCanceled,
+    'speechProgress': speechProgress,
+    'speechPartialTranscript': speechPartialTranscript,
     'speakersSeparated': speakersSeparated,
     'transcriptionEngine': transcriptionEngine,
     'reviewed': reviewed,
@@ -86,6 +157,20 @@ class Note {
     originalTranscript: j['originalTranscript'] as String? ?? '',
     details: j['details'] as String? ?? '',
     summary: j['summary'] as String? ?? '',
+    previousGeneratedSummaries: (j['previousGeneratedSummaries'] as List?)
+        ?.whereType<String>()
+        .toList(),
+    transcriptionProvider: j['transcriptionProvider'] as String? ?? '',
+    transcriptionLanguage: j['transcriptionLanguage'] as String? ?? 'unknown',
+    previousTranscripts: (j['previousTranscripts'] as List?)
+        ?.whereType<String>()
+        .toList(),
+    speechRequestId: j['speechRequestId'] as String? ?? '',
+    speechRequestLanguage: j['speechRequestLanguage'] as String? ?? 'auto',
+    speechJobProvider: j['speechJobProvider'] as String? ?? '',
+    speechJobCanceled: j['speechJobCanceled'] as bool? ?? false,
+    speechProgress: j['speechProgress'] as String? ?? '',
+    speechPartialTranscript: j['speechPartialTranscript'] as String? ?? '',
     speakersSeparated: j['speakersSeparated'] as bool?,
     transcriptionEngine: j['transcriptionEngine'] as String? ?? '',
     reviewed: j['reviewed'] as bool? ?? false,

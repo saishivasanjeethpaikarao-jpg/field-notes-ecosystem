@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart';
+
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -18,6 +20,9 @@ import 'transcription.dart';
 /// details, and approve any date into Google Calendar. The raw transcript is
 /// always kept - corrections live alongside it, never over it.
 class ReviewScreen extends StatefulWidget {
+  final ValueListenable<int>? speechUpdates;
+  final Future<void> Function()? onPauseSpeech;
+  final Future<void> Function()? onCancelSpeech;
   final Note note;
 
   /// Whether "Transcribe now" can run (provider chosen, WAV audio).
@@ -58,6 +63,9 @@ class ReviewScreen extends StatefulWidget {
     required this.note,
     required this.canTranscribe,
     this.transcribeUnavailableReason = '',
+    this.onPauseSpeech,
+    this.speechUpdates,
+    this.onCancelSpeech,
     this.onTranscribe,
     required this.onSaved,
     this.onShareAudio,
@@ -77,6 +85,8 @@ class ReviewScreen extends StatefulWidget {
 class _ReviewScreenState extends State<ReviewScreen> {
   late final TextEditingController _transcriptCtrl;
   late final TextEditingController _detailsCtrl;
+  bool get _canTranscribe =>
+      widget.canTranscribe && !widget.note.speechJobCanceled;
   bool _busy = false;
   bool _calendarBusy = false;
   bool _allowClose = false;
@@ -123,14 +133,35 @@ class _ReviewScreenState extends State<ReviewScreen> {
   @override
   void initState() {
     super.initState();
+    widget.speechUpdates?.addListener(_speechChanged);
     _loadedTranscript = widget.note.transcript;
     _loadedDetails = widget.note.details;
     _transcriptCtrl = TextEditingController(text: widget.note.transcript);
     _detailsCtrl = TextEditingController(text: widget.note.details);
   }
 
+  void _speechChanged() {
+    if (!mounted) return;
+    if (_transcriptCtrl.text == _loadedTranscript &&
+        widget.note.transcript != _loadedTranscript) {
+      _loadedTranscript = widget.note.transcript;
+      _transcriptCtrl.text = _loadedTranscript;
+    }
+    setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant ReviewScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.speechUpdates != widget.speechUpdates) {
+      oldWidget.speechUpdates?.removeListener(_speechChanged);
+      widget.speechUpdates?.addListener(_speechChanged);
+    }
+  }
+
   @override
   void dispose() {
+    widget.speechUpdates?.removeListener(_speechChanged);
     _transcriptCtrl.dispose();
     _detailsCtrl.dispose();
     super.dispose();
@@ -149,18 +180,24 @@ class _ReviewScreenState extends State<ReviewScreen> {
     setState(() => _busy = false);
     if (result.status == TranscriptionStatus.done) {
       setState(() {
-        widget.note.speakersSeparated =
-            result.speakersSeparated ?? widget.note.speakersSeparated;
-        widget.note.transcriptionEngine = result.engine;
-        widget.note.originalTranscript = result.text;
-        widget.note.transcript = result.text;
+        widget.note.applySpeechResult(
+          text: result.text,
+          engine: result.engine,
+          provider: result.providerId,
+          language: result.requestedLanguage,
+          speakers: result.speakersSeparated,
+        );
         _transcriptCtrl.text = result.text;
         _loadedTranscript = result.text;
       });
       await widget.onSaved();
       _snack('Transcript added. Check it and fix anything wrong below.');
     } else if (result.status == TranscriptionStatus.pending) {
-      _snack('Sent for transcription. Return to Notes to check the result.');
+      setState(() {});
+      _snack(
+        result.error ??
+            'Sent for transcription. Return to Notes to check the result.',
+      );
     } else {
       _snack(result.error ?? 'Transcription did not work on this recording.');
     }
@@ -442,34 +479,106 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 debugDisablePlayback: widget.debugDisablePlayback,
               ),
             ),
+            if (_transcriptCtrl.text.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _SectionCard(
+                title: 'Speech source',
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: Text(
+                    n.transcriptionEngine.isEmpty
+                        ? 'Engine unknown (older result)'
+                        : n.transcriptionEngine,
+                    style: FnText.body,
+                  ),
+                  subtitle: const Text(
+                    'AI output - check against your audio',
+                    style: FnText.caption,
+                  ),
+                  children: [
+                    Text(
+                      'Provider: ${n.transcriptionProvider.isEmpty ? "Unknown" : n.transcriptionProvider}\n'
+                      'Language setting: ${n.transcriptionLanguage}. This is not a verified detected language.',
+                      style: FnText.body,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            if (n.speechProgress.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _SectionCard(
+                title: 'Speech processing progress',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(n.speechProgress, style: FnText.body),
+                    if (n.speechPartialTranscript.isNotEmpty)
+                      ExpansionTile(
+                        title: const Text('Completed sections - partial draft'),
+                        children: [SelectableText(n.speechPartialTranscript)],
+                      ),
+                    if (widget.onPauseSpeech != null && !n.speechJobCanceled)
+                      TextButton(
+                        onPressed: () async {
+                          await widget.onPauseSpeech!();
+                          if (mounted) setState(() {});
+                        },
+                        child: const Text('Pause remaining transcription'),
+                      ),
+                    if (widget.onCancelSpeech != null && !n.speechJobCanceled)
+                      TextButton(
+                        onPressed: () async {
+                          await widget.onCancelSpeech!();
+                          if (mounted) setState(() {});
+                        },
+                        child: const Text('Cancel remaining transcription'),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (n.previousGeneratedSummaries.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              _SectionCard(
+                title: 'Earlier unverified AI drafts',
+                trailing: 'Not from the current transcript',
+                child: Text(
+                  n.previousGeneratedSummaries.join('\n\n'),
+                  style: FnText.body,
+                ),
+              ),
+            ],
             if (n.summary.trim().isNotEmpty) ...[
               const SizedBox(height: 12),
               _SectionCard(
-                title: 'What was discussed',
-                trailing: 'From the transcript',
+                title: 'Unverified AI draft',
+                trailing: 'May contain invented details',
                 child: Text(n.summary, style: FnText.body),
               ),
             ],
-            if (_transcriptCtrl.text.isEmpty && !widget.canTranscribe) ...[
+            if (_transcriptCtrl.text.isEmpty && !_canTranscribe) ...[
               const SizedBox(height: 12),
               _SectionCard(
-                title: 'What was said',
+                title: 'Draft transcript',
                 child: Text(
-                  widget.transcribeUnavailableReason.isEmpty
+                  n.speechJobCanceled
+                      ? 'Remaining transcription was canceled. Completed sections and original audio are kept.'
+                      : widget.transcribeUnavailableReason.isEmpty
                       ? 'Transcription is off. Open Settings to choose a provider.'
                       : widget.transcribeUnavailableReason,
                   style: FnText.body,
                 ),
               ),
             ],
-            if (_transcriptCtrl.text.isNotEmpty || widget.canTranscribe) ...[
+            if (_transcriptCtrl.text.isNotEmpty || _canTranscribe) ...[
               const SizedBox(height: 12),
               _SectionCard(
-                title: 'What was said',
+                title: 'Draft transcript',
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    if (_transcriptCtrl.text.isEmpty && widget.canTranscribe)
+                    if (_transcriptCtrl.text.isEmpty && _canTranscribe)
                       FilledButton.tonalIcon(
                         style: FilledButton.styleFrom(
                           backgroundColor: FnColors.badgeBg,
@@ -486,12 +595,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
                               )
                             : const Icon(Icons.text_fields),
                         label: Text(
-                          _busy ? 'Transcribing...' : 'Transcribe now',
+                          _busy
+                              ? 'Transcribing...'
+                              : n.speechProgress.isNotEmpty
+                              ? 'Check or resume speech job'
+                              : 'Transcribe now',
                         ),
                       )
                     else if (_transcriptCtrl.text.isEmpty)
                       Text(
-                        widget.transcribeUnavailableReason.isEmpty
+                        n.speechJobCanceled
+                            ? 'Remaining transcription was canceled. Completed sections and original audio are kept.'
+                            : widget.transcribeUnavailableReason.isEmpty
                             ? 'Transcription is off. Open Settings to choose a provider.'
                             : widget.transcribeUnavailableReason,
                         style: FnText.body,
@@ -890,7 +1005,7 @@ class _SectionCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          child,
+          Material(type: MaterialType.transparency, child: child),
         ],
       ),
     );

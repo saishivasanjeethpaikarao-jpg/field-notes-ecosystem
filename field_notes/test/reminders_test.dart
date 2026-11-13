@@ -101,7 +101,9 @@ void main() {
       80,
       scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.restorationId != 'editable'),
     );
-    await tester.tap(find.text('Remind me about this note'));
+    await tester.ensureVisible(find.text('Remind me about this note'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remind me about this note')); 
     await tester.pumpAndSettle();
     await tester.tap(find.text('In 1 hour'));
     await tester.pumpAndSettle();

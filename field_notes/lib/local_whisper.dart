@@ -8,12 +8,16 @@ import 'whisper_models.dart';
 /// the phone; language is auto-detected (Telugu, Hindi, English and ~95
 /// more are supported by whisper's multilingual models).
 class LocalWhisperProvider implements TranscriptionProvider {
-  LocalWhisperProvider({WhisperModelManager? manager, WhisperModel? model})
-    : manager = manager ?? WhisperModelManager(),
-      model = model ?? whisperTiny;
+  LocalWhisperProvider({
+    WhisperModelManager? manager,
+    WhisperModel? model,
+    this.language = 'auto',
+  }) : manager = manager ?? WhisperModelManager(),
+       model = model ?? whisperTiny;
 
   final WhisperModelManager manager;
   final WhisperModel model;
+  final String language;
 
   @override
   String get id => '${model.id}-local';
@@ -54,7 +58,8 @@ class LocalWhisperProvider implements TranscriptionProvider {
           whisper: sherpa.OfflineWhisperModelConfig(
             encoder: await manager.encoderPath(model),
             decoder: await manager.decoderPath(model),
-            task: 'transcribe', // empty language = auto-detect
+            task: 'transcribe',
+            language: language == 'auto' ? '' : language,
           ),
           tokens: await manager.tokensPath(model),
           modelType: 'whisper',
@@ -77,6 +82,8 @@ class LocalWhisperProvider implements TranscriptionProvider {
         status: TranscriptionStatus.done,
         providerId: id,
         text: text,
+        engine: '${model.id}-sherpa-onnx',
+        requestedLanguage: language,
       );
     } on WavFormatException catch (e) {
       return TranscriptResult(

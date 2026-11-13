@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:field_notes/main.dart';
 import 'package:field_notes/note.dart';
+import 'package:field_notes/gemini_transcription.dart';
 
 import 'audio_playback_test.dart' show makeWavBytes;
 
@@ -98,6 +99,139 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  testGolden(
+    'Gemini requires independent notice; cancel uploads nothing; agree only saves consent',
+    (tester) async {
+      phoneView(tester);
+      final dir = Directory.systemTemp.createTempSync('fn_gemini_ui');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      addTearDown(() => GeminiTranscriptionProvider.debugRequest = null);
+      final paths = <String>[];
+      GeminiTranscriptionProvider.debugRequest = (path, h, b) async {
+        paths.add(path);
+        expect(b, isNull);
+        return {'status': 'accepted'};
+      };
+      await tester.pumpWidget(
+        app(NotesHomePage(debugNotes: [], debugDirectory: dir)),
+      );
+      await tester.pumpAndSettle();
+      final dynamic state = tester.state(find.byType(NotesHomePage));
+      state.debugConfigureCloud(endpoint: 'https://test', token: 'fake');
+      await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.graphic_eq));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Gemini - non-sensitive professional speech'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use Gemini?'), findsOneWidget);
+      expect(find.textContaining('human reviewers'), findsOneWidget);
+      expect(paths, isEmpty);
+      await expectLater(
+        find.byType(MaterialApp),
+        matchesGoldenFile('gemini_consent.png'),
+      );
+      await tester.tap(find.text('Not now'));
+      await tester.pumpAndSettle();
+      expect(paths, isEmpty);
+      await tester.runAsync(() async {
+        await tester.tap(
+          find.text('Gemini - non-sensitive professional speech'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('I agree for my recordings'));
+        await tester.pumpAndSettle();
+        await Future.delayed(const Duration(milliseconds: 150));
+      });
+      await tester.pumpAndSettle();
+      expect(paths, ['consent']);
+      expect(
+        (await tester.runAsync(
+          () => SettingsStore(dir: dir).load(),
+        ))!['geminiConsent'],
+        geminiConsentVersion,
+      );
+    },
+  );
+
+  testGolden('Gemini long-job review shows retained partial draft and pause', (
+    tester,
+  ) async {
+    phoneView(tester);
+    final n = Note(
+      id: 'long-progress',
+      createdAt: DateTime(2026, 11, 11, 9),
+      type: 'Field Visit',
+      audioPath: '/source.wav',
+      speechJobProvider: 'gemini',
+      speechProgress: '2/13 sections complete. Keep Field Notes open to continue; closing preserves progress.',
+      speechPartialTranscript: '[0:00-5:00; overlapping boundary, check repeated words]\nDraft from the first section. Review against the original audio.',
+    );
+    final dir = Directory.systemTemp.createTempSync('fn_progress_ui');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final f = File('${dir.path}/source.wav');
+    f.writeAsBytesSync(makeWavBytes());
+    n.audioPath = f.path;
+    await tester.pumpWidget(
+      app(NotesHomePage(debugNotes: [n], debugDirectory: dir)),
+    );
+    await tester.pumpAndSettle();
+    final dynamic state = tester.state(find.byType(NotesHomePage));
+    state.debugConfigureCloud(endpoint: 'https://test', token: 'fake');
+    await tester.tap(find.byKey(const Key('note-card-long-progress')));
+    await tester.pumpAndSettle();
+    expect(find.text('Pause remaining transcription'), findsOneWidget);
+    expect(find.textContaining('Transcription is off'), findsNothing);
+    expect(find.text('Check or resume speech job'), findsOneWidget);
+    expect(find.text('Transcribe now'), findsNothing);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('gemini_progress.png'),
+    );
+  });
+
+  testGolden('Gemini consent remains usable at320px with large text', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(960, 1800);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(app(const NotesHomePage(debugNotes: [])));
+    await tester.pumpAndSettle();
+    final dynamic state = tester.state(find.byType(NotesHomePage));
+    state.debugConfigureCloud(endpoint: 'https://test', token: 'fake');
+    await tester.tap(find.byIcon(Icons.settings_outlined));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.byIcon(Icons.graphic_eq),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.tap(find.byIcon(Icons.graphic_eq));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Gemini - non-sensitive professional speech'),
+      100,
+      scrollable: find.byType(Scrollable).last,
+    );
+    await tester.ensureVisible(
+      find.text('Gemini - non-sensitive professional speech'),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Gemini - non-sensitive professional speech'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('gemini_consent_accessible.png'),
+    );
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    expect(find.text('I agree for my recordings'), findsNothing);
+  });
+
   testGolden('home screen renders record UI', (WidgetTester tester) async {
     phoneView(tester);
     await tester.pumpWidget(app(const NotesHomePage()));
@@ -127,7 +261,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Keep the screen on', skipOffstage: false), findsOneWidget);
+    expect(
+      find.textContaining('Keep the screen on', skipOffstage: false),
+      findsOneWidget,
+    );
     await expectLater(
       find.byType(NotesHomePage),
       matchesGoldenFile('recording_no_pocket.png'),
@@ -174,15 +311,24 @@ void main() {
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
     // Main Settings is short: entry rows only, no provider list.
-    expect(find.textContaining('On-device Whisper tiny', skipOffstage: false), findsNothing);
+    expect(
+      find.textContaining('On-device Whisper tiny', skipOffstage: false),
+      findsNothing,
+    );
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('settings_main.png'),
     );
     await tester.tap(find.byIcon(Icons.graphic_eq));
     await tester.pumpAndSettle();
-    expect(find.textContaining('On-device Whisper tiny', skipOffstage: false), findsOneWidget);
-    expect(find.textContaining('On-device Whisper base', skipOffstage: false), findsOneWidget);
+    expect(
+      find.textContaining('On-device Whisper tiny', skipOffstage: false),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('On-device Whisper base', skipOffstage: false),
+      findsOneWidget,
+    );
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('settings_sheet.png'),
@@ -204,9 +350,18 @@ void main() {
         80,
         scrollable: find.byType(Scrollable).last,
       );
-      await tester.tap(find.textContaining('On-device Whisper tiny'));
+      await tester.ensureVisible(
+        find.textContaining('On-device Whisper tiny', skipOffstage: false),
+      );
       await tester.pumpAndSettle();
-      expect(find.textContaining('Download model', skipOffstage: false), findsOneWidget);
+      await tester.tap(
+        find.textContaining('On-device Whisper tiny', skipOffstage: false),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('Download model', skipOffstage: false),
+        findsOneWidget,
+      );
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('settings_sheet_selected.png'),
@@ -267,7 +422,8 @@ void main() {
       120.0,
       // The page ListView, not the inner editable-field scrollable.
       scrollable: find.byWidgetPredicate(
-          (w) => w is Scrollable && w.restorationId != 'editable'),
+        (w) => w is Scrollable && w.restorationId != 'editable',
+      ),
     );
     await tester.pumpAndSettle();
     expect(
@@ -281,8 +437,10 @@ void main() {
     expect(find.text('Recording'), findsOneWidget);
     // The audio file does not exist here: no "kept" claim may appear.
     expect(find.text('Original audio kept'), findsNothing);
-    expect(find.text('The original recording is missing from this phone.'),
-        findsOneWidget);
+    expect(
+      find.text('The original recording is missing from this phone.'),
+      findsOneWidget,
+    );
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('review_screen.png'),

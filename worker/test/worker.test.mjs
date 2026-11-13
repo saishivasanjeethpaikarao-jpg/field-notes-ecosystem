@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, {
   checkAuth,
+  summarize,
+  safeTranscriptPayload,
   formatSpeakers,
   readBoundedBody,
   wavDurationSeconds,
@@ -136,13 +138,13 @@ test('retry with same X-Note-Id returns stored result, AI billed once', async ()
     env
   );
   assert.equal(first.status, 200);
-  const aiCallsAfterFirst = env.calls.filter((c) => c.includes('nova') || c.includes('whisper')).length;
+  const aiCallsAfterFirst = env.calls.filter((c) => c.includes('whisper') || c.includes('whisper')).length;
   const second = await worker.fetch(
     req('/v1/transcribe', { token: 'tok-123', headers }),
     env
   );
   assert.equal(second.status, 200);
-  const aiCallsAfterSecond = env.calls.filter((c) => c.includes('nova') || c.includes('whisper')).length;
+  const aiCallsAfterSecond = env.calls.filter((c) => c.includes('whisper') || c.includes('whisper')).length;
   assert.equal(aiCallsAfterSecond, aiCallsAfterFirst); // no re-billing
   const a = await first.json();
   const b = await second.json();
@@ -153,7 +155,7 @@ test('retry with same X-Note-Id returns stored result, AI billed once', async ()
     env
   );
   assert.equal(third.status, 200);
-  assert.ok(env.calls.filter((c) => c.includes('nova') || c.includes('whisper')).length > aiCallsAfterSecond);
+  assert.ok(env.calls.filter((c) => c.includes('whisper') || c.includes('whisper')).length > aiCallsAfterSecond);
 });
 
 test('bad X-Note-Id -> 400', async () => {
@@ -260,7 +262,7 @@ test('concurrent duplicate: one AI call, first gets 200, duplicate gets 202, ret
     worker.fetch(req('/v1/transcribe', { token: 'tok-123', headers }), env),
     worker.fetch(req('/v1/transcribe', { token: 'tok-123', headers }), env),
   ]);
-  const aiCalls = env.calls.filter((c) => c.includes('nova')).length;
+  const aiCalls = env.calls.filter((c) => c.includes('whisper')).length;
   assert.equal(aiCalls, 1, `expected exactly one billed transcription, got ${aiCalls}`);
   const statuses = [a.status, b.status].sort();
   assert.deepEqual(statuses, [200, 202]);
@@ -270,7 +272,7 @@ test('concurrent duplicate: one AI call, first gets 200, duplicate gets 202, ret
     env
   );
   assert.equal(retry.status, 200);
-  assert.equal(env.calls.filter((c) => c.includes('nova')).length, 1);
+  assert.equal(env.calls.filter((c) => c.includes('whisper')).length, 1);
   const first = await a.json();
   const stored = await retry.json();
   assert.equal(first.text ?? (await b.json()).text, stored.text);
@@ -294,7 +296,7 @@ test('idempotency record expiry: after 24h the note may be reprocessed', async (
     env
   );
   assert.equal(second.status, 200);
-  assert.equal(env.calls.filter((c) => c.includes('nova')).length, 2);
+  assert.equal(env.calls.filter((c) => c.includes('whisper')).length, 2);
 });
 
 test('interrupted result write: user keeps transcript, retry reprocesses (bounded, documented)', async () => {
@@ -334,7 +336,7 @@ test('interrupted result write: user keeps transcript, retry reprocesses (bounde
     env
   );
   assert.equal(retry.status, 200);
-  assert.equal(env.calls.filter((c) => c.includes('nova')).length, 2);
+  assert.equal(env.calls.filter((c) => c.includes('whisper')).length, 2);
 });
 
 test('stale in-flight marker (crashed worker) expires and allows reprocessing', async () => {
@@ -421,35 +423,37 @@ test('empty audio -> 400', async () => {
   assert.equal(r.status, 400);
 });
 
-test('nova-3 path: Person 1/2 labels + summary in one answer', async () => {
+test('Whisper Auto uses one inference, no language hint, no summary or speaker fiction', async () => {
   const env = makeEnv();
-  const r = await worker.fetch(req('/v1/transcribe', { token: 'tok-123' }), env);
-  assert.equal(r.status, 200);
-  const j = await r.json();
-  assert.equal(j.status, 'done');
-  assert.equal(
-    j.text,
-    'Person 1: Cotton lo leaf spot vundi.\n\nPerson 2: Since when?'
-  );
-  assert.equal(j.speakers, true);
-  assert.equal(j.engine, 'nova-3');
-  assert.equal(j.summary, 'Leaf spot on cotton; spray planned.');
-  assert.deepEqual(env.calls, ['@cf/deepgram/nova-3', '@cf/meta/llama-3.2-3b-instruct']);
-});
-
-test('nova-3 failure falls back to whisper, honestly unlabeled', async () => {
-  const env = makeEnv();
-  const realRun = env.AI.run;
-  env.AI.run = async (model, input) => {
-    if (model === '@cf/deepgram/nova-3') throw new Error('params wrong');
-    return realRun(model, input);
-  };
-  const r = await worker.fetch(req('/v1/transcribe', { token: 'tok-123' }), env);
+  const real = env.AI.run;
+  let seen;
+  env.AI.run = async (m, input) => { seen = input; return real(m, input); };
+  const r = await worker.fetch(req('/v1/transcribe', {token:'tok-123'}), env);
   const j = await r.json();
   assert.equal(j.status, 'done');
   assert.equal(j.text, 'leaf spot on cotton');
-  assert.equal(j.speakers, false);
   assert.equal(j.engine, 'whisper-large-v3-turbo');
+  assert.equal(j.speakers, false);
+  assert.equal(j.summary, '');
+  assert.equal(j.summaryStatus, 'disabled-for-safety');
+  assert.equal(j.requestedLanguage, 'auto');
+  assert.ok(!Object.hasOwn(seen, 'language'));
+  assert.equal(seen.task, 'transcribe');
+  assert.equal(seen.vad_filter, true);
+  assert.equal(seen.condition_on_previous_text, false);
+  assert.deepEqual(env.calls, ['@cf/openai/whisper-large-v3-turbo']);
+});
+
+test('manual language is a per-request fallback, not a forced default', async () => {
+  for (const language of ['te', 'hi', 'en']) {
+    const env = makeEnv(); let seen;
+    env.AI.run = async (m, input) => { seen=input; return {text:'spoken words'}; };
+    const j=await (await worker.fetch(req('/v1/transcribe', {token:'tok-123',headers:{'X-Audio-Language':language}}),env)).json();
+    assert.equal(seen.language,language); assert.equal(j.requestedLanguage,language);
+  }
+  const env=makeEnv();
+  const r=await worker.fetch(req('/v1/transcribe',{token:'tok-123',headers:{'X-Audio-Language':'bogus'}}),env);
+  assert.equal(r.status,400);assert.equal(env.calls.length,0);
 });
 
 test('summary failure never loses the transcript', async () => {
@@ -1078,4 +1082,22 @@ test('owner device list explicitly reports legacy approval disabled for family-o
   const html = await (await worker.fetch(req('/manage', {method:'GET'}), env)).text();
   assert.ok(html.includes("d.legacyEnrollmentEnabled?['approve','reject']:['reject']"));
   assert.ok(html.includes('Manual approval and enrollment codes are off.'));
+});
+
+
+test('incident regression: Tamil wrong-script input cannot produce farming fiction', async () => {
+  let calls = 0;
+  const env = { AI: { run: async () => { calls++; return { response: '10 March 2023, Ranaganchi Canal, 200 litres. Irrigate twice daily.' }; } } };
+  assert.equal(await summarize(env, 'உரி உரி உரி தின்னா வரா'), '');
+  assert.equal(calls, 0, 'unsafe generative model must not run');
+});
+
+test('old cached summaries are omitted without destroying cached record', () => {
+  const old = {status:'done', text:'உரி உரி', summary:'Himalayas, canal, 200 liters', engine:'whisper-large-v3-turbo', speakers:false};
+  const safe = safeTranscriptPayload(old);
+  assert.equal(safe.summary, '');
+  assert.equal(safe.summaryStatus, 'disabled-for-safety');
+  assert.equal(safe.text, old.text);
+  assert.equal(safe.engine, old.engine);
+  assert.equal(old.summary, 'Himalayas, canal, 200 liters');
 });

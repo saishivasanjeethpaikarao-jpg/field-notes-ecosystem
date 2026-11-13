@@ -43,6 +43,84 @@ void main() {
     token: 'tok-123',
   );
 
+  test('manual fallback language reaches the real request header', () async {
+    final captured = <String, String>{};
+    final p = CloudTranscriptionProvider(
+      endpoint: 'https://example.workers.dev',
+      token: 'test',
+      language: 'te',
+      clientFactory: () => _FakeHttpClient(captured),
+    );
+    await p.transcribe(audioPath);
+    expect(captured['x-audio-language'], 'te');
+  });
+
+  test('empty success is a failure, not permission to erase earlier text', () {
+    expect(
+      make().testParse(200, '{"status":"done","text":" "}').status,
+      TranscriptionStatus.failed,
+    );
+  });
+
+  testWidgets(
+    'new manual run avoids cached results; failed retry reuses its job',
+    (tester) async {
+      final note = Note(
+        id: 'runs',
+        createdAt: DateTime(2026),
+        type: 'Field Visit',
+        audioPath: audioPath,
+        transcript: 'old words',
+      );
+      await tester.pumpWidget(
+        MaterialApp(home: NotesHomePage(debugNotes: [note])),
+      );
+      await tester.pumpAndSettle();
+      final st = tester.state(find.byType(NotesHomePage)) as dynamic;
+      st.debugConfigureCloud(
+        endpoint: 'https://example.workers.dev',
+        token: 'test',
+      );
+      final ids = <String>[];
+      var succeeds = false;
+      CloudTranscriptionProvider.debugPostOverride =
+          (url, token, id, bytes) async {
+            ids.add(id);
+            final saved = await NoteStore(dir: dir).load();
+            expect(saved.single.speechRequestId, id);
+            return TranscriptResult(
+              status: succeeds
+                  ? TranscriptionStatus.done
+                  : TranscriptionStatus.failed,
+              providerId: 'cloud',
+              text: succeeds ? 'new words' : '',
+              error: 'test failure',
+            );
+          };
+      await tester.runAsync(() async {
+        await st.debugTranscribe(note);
+        final first = note.speechRequestId;
+        expect(first, startsWith('speech-'));
+        expect(note.transcript, 'old words');
+        // A new default must not change the language of an existing job.
+        st.debugConfigureCloud(
+          endpoint: 'https://example.workers.dev',
+          token: 'test',
+          language: 'te',
+        );
+        succeeds = true;
+        await st.retryCloudQueue();
+        expect(note.speechRequestLanguage, 'auto');
+        expect(ids, [first, first]);
+        expect(st.cloudStatesDebug, isEmpty);
+        await st.debugTranscribe(note);
+        expect(ids.last, isNot(first));
+        expect(note.speechRequestLanguage, 'te');
+        expect(note.previousTranscripts, contains('old words'));
+      });
+    },
+  );
+
   test('declares itself as not local-only', () {
     final p = make();
     expect(p.isLocalOnly, isFalse);
@@ -176,13 +254,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Transcribe now'), findsOneWidget);
       await tester.runAsync(() async {
-        await tester.ensureVisible(find.text('Transcribe now', skipOffstage: false));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Transcribe now'));
+        await tester.ensureVisible(
+          find.text('Transcribe now', skipOffstage: false),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Transcribe now'));
         await Future<void>.delayed(const Duration(milliseconds: 50));
       });
       await tester.pumpAndSettle();
-      expect(seenId, 'existing-off');
+      expect(seenId, startsWith('speech-'));
+      expect(seenId, note.speechRequestId);
       expect(note.audioPath, audioPath);
       expect(note.transcript, 'Person 1: crop');
       expect(note.speakersSeparated, isTrue);
@@ -261,11 +342,11 @@ void main() {
       });
       expect(sent.length, 1);
       expect(sent.single, startsWith('Transcript ready|'));
-      expect(sent.single, contains('Leaf spot; spray planned.'));
+      expect(sent.single, isNot(contains('Leaf spot; spray planned.')));
       FieldNotesNotifications.debugSink = null;
       expect(note.transcript, 'Person 1: words');
       expect(note.originalTranscript, 'Person 1: words');
-      expect(note.summary, 'Leaf spot; spray planned.');
+      expect(note.summary, '');
     },
   );
 
@@ -333,6 +414,7 @@ void main() {
     expect(r.status, TranscriptionStatus.done);
     expect(captured['authorization'], 'Bearer tok-123');
     expect(captured['x-note-id'], 'note-7');
+    expect(captured['x-audio-language'], 'auto');
     // duration must NOT come from the client (server derives it)
     expect(captured.containsKey('x-audio-seconds'), isFalse);
   });
@@ -386,7 +468,7 @@ void main() {
           expect(st.cloudStatesDebug, isEmpty);
         });
         expect(note.transcript, 'Person 1: polled result');
-        expect(note.summary, 'Polled summary.');
+        expect(note.summary, '');
         expect(sent, contains('Transcript ready'));
       } finally {
         NotesHomePage.pendingRetryDelay = const Duration(seconds: 45);

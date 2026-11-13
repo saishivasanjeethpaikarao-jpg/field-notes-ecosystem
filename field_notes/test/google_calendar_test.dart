@@ -21,9 +21,10 @@ void main() {
     expect(kGoogleCalendarScope, isNot(contains('calendar.readonly')));
   });
 
-  test('event build uses summary, details and recording window', () {
+  test('event build excludes unverified summary and keeps details and recording window', () {
     final spec = NoteCalendarEvent.build(_note());
-    expect(spec.title, 'Bought cotton seeds');
+    expect(spec.title, 'Field visit - 10/11');
+    expect(spec.title, isNot(contains('Bought cotton seeds')));
     expect(spec.description, contains('2 bags of urea'));
     expect(spec.start, DateTime(2026, 11, 10, 9, 30));
     expect(spec.end, DateTime(2026, 11, 10, 9, 30).add(const Duration(seconds: 198)));
@@ -62,7 +63,9 @@ void main() {
       80,
       scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.restorationId != 'editable'),
     );
-    await tester.tap(find.text('Log this visit in Calendar'));
+    await tester.ensureVisible(find.text('Log this visit in Calendar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Log this visit in Calendar')); 
     await tester.pumpAndSettle();
     expect(calls, 1);
     expect(find.textContaining('No calendar app answered'), findsOneWidget);

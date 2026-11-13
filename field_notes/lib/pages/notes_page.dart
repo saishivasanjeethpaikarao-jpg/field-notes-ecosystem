@@ -93,7 +93,13 @@ class _NotesPageState extends State<NotesPage> {
       );
     }
     if (cloud != null && cloud != 'pending') {
-      return (label: 'Retry pending', bg: FnColors.workingBg, fg: Colors.red);
+      return (
+        label: n.speechJobProvider == 'gemini'
+            ? 'Speech paused'
+            : 'Retry pending',
+        bg: FnColors.workingBg,
+        fg: Colors.red,
+      );
     }
     if (n.transcript.isNotEmpty || n.summary.isNotEmpty) {
       return (label: 'Ready', bg: FnColors.readyBg, fg: FnColors.primary);
@@ -112,7 +118,9 @@ class _NotesPageState extends State<NotesPage> {
       if (n.isEdited) 'Edited',
       if (n.reviewed) 'Reviewed',
     ];
-    final snippet = n.transcript.isNotEmpty
+    final snippet = n.speechProgress.isNotEmpty
+        ? n.speechProgress
+        : n.transcript.isNotEmpty
         ? n.transcript
         : (n.details.isNotEmpty
               ? n.details

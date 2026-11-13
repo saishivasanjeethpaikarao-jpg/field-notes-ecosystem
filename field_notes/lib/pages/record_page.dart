@@ -40,8 +40,7 @@ class RecordPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final busy =
-        phase == RecordPhase.starting || phase == RecordPhase.stopping;
+    final busy = phase == RecordPhase.starting || phase == RecordPhase.stopping;
     return Scaffold(
       backgroundColor: _bg,
       body: SafeArea(
@@ -52,9 +51,7 @@ class RecordPage extends StatelessWidget {
             final compact = constraints.maxHeight < 620;
             return SingleChildScrollView(
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight,
-                ),
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -145,19 +142,17 @@ class RecordPage extends StatelessWidget {
                             fontWeight: FontWeight.w200,
                             letterSpacing: 2,
                             color: _text,
-                            fontFeatures: const [
-                              FontFeature.tabularFigures(),
-                            ],
+                            fontFeatures: const [FontFeature.tabularFigures()],
                           ),
                         ),
                         Text(
                           phase == RecordPhase.starting
                               ? 'Starting the recorder...'
                               : phase == RecordPhase.stopping
-                                  ? 'Stopping and saving...'
-                                  : recording
-                                      ? 'Tap Stop & review when the visit ends'
-                                      : 'Tap the mic to record a field visit',
+                              ? 'Stopping and saving...'
+                              : recording
+                              ? 'Tap Stop & review when the visit ends'
+                              : 'Tap the mic to record a field visit',
                           style: const TextStyle(fontSize: 15, color: _muted),
                         ),
                       ],
@@ -251,8 +246,7 @@ class _MainRecordButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final busy =
-        phase == RecordPhase.starting || phase == RecordPhase.stopping;
+    final busy = phase == RecordPhase.starting || phase == RecordPhase.stopping;
     final isStop = recording || phase == RecordPhase.stopping;
     return Column(
       children: [
@@ -268,10 +262,9 @@ class _MainRecordButton extends StatelessWidget {
                 color: isStop ? RecordPage._stopRed : const Color(0xFF1B5E20),
                 boxShadow: [
                   BoxShadow(
-                    color: (isStop
-                            ? RecordPage._stopRed
-                            : const Color(0xFF1B5E20))
-                        .withValues(alpha: 0.45),
+                    color:
+                        (isStop ? RecordPage._stopRed : const Color(0xFF1B5E20))
+                            .withValues(alpha: 0.45),
                     blurRadius: 28,
                     offset: const Offset(0, 8),
                   ),
@@ -288,15 +281,15 @@ class _MainRecordButton extends StatelessWidget {
                         ),
                       )
                     : isStop
-                        ? Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                          )
-                        : const Icon(Icons.mic, size: 52, color: Colors.white),
+                    ? Container(
+                        width: 34,
+                        height: 34,
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                      )
+                    : const Icon(Icons.mic, size: 52, color: Colors.white),
               ),
             ),
           ),

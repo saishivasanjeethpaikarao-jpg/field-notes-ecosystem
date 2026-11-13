@@ -14,6 +14,7 @@ import 'package:record/record.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'cloud_transcription.dart';
+import 'gemini_transcription.dart';
 import 'local_whisper.dart';
 import 'notifications.dart';
 import 'pages/notes_page.dart';
@@ -252,15 +253,21 @@ class _NotesHomePageState extends State<NotesHomePage>
   final _notifications = FieldNotesNotifications();
   final _appAccount = AppAccount();
   final _pendingRetryTimers = <String, Timer>{};
+  final _speechPauseGeneration = <String, int>{};
 
-  void _schedulePendingRetry(Note n) {
+  void _schedulePendingRetry(Note n, {int? seconds}) {
     if (_pendingRetryTimers.containsKey(n.id)) return;
-    _pendingRetryTimers[n.id] = Timer(NotesHomePage.pendingRetryDelay, () {
-      _pendingRetryTimers.remove(n.id);
-      if (mounted && _cloudStates[n.id] == 'pending') {
-        _transcribeNote(n, silent: true);
-      }
-    });
+    _pendingRetryTimers[n.id] = Timer(
+      seconds == null
+          ? NotesHomePage.pendingRetryDelay
+          : Duration(seconds: seconds),
+      () {
+        _pendingRetryTimers.remove(n.id);
+        if (mounted && _cloudStates[n.id] == 'pending') {
+          _transcribeNote(n, silent: true);
+        }
+      },
+    );
   }
 
   void _cancelPendingRetry(String noteId) {
@@ -268,6 +275,8 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   String _providerId = 'none';
+  String _speechLanguage = 'auto';
+  bool _geminiConsent = false;
   String _connectionState = '';
   bool _connectionBusy = false;
   bool _cloudConsent = false;
@@ -289,11 +298,20 @@ class _NotesHomePageState extends State<NotesHomePage>
       _cloudEndpoint.isNotEmpty && _cloudToken.isNotEmpty;
 
   TranscriptionProvider get _provider {
+    if (_providerId == 'gemini')
+      return GeminiTranscriptionProvider(
+        endpoint: _cloudEndpoint,
+        token: _cloudToken,
+        noteId: '',
+        directory: widget.debugDirectory ?? Directory(''),
+        language: _speechLanguage,
+      );
     if (_providerId == 'cloud') {
       if (_cloudConfigured) {
         return CloudTranscriptionProvider(
           endpoint: _cloudEndpoint,
           token: _cloudToken,
+          language: _speechLanguage,
         );
       }
       // Selected but not connected yet: behave like no provider and let the
@@ -302,7 +320,11 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
     for (final m in whisperModelCatalog) {
       if (_providerId == m.id) {
-        return LocalWhisperProvider(manager: _modelManager, model: m);
+        return LocalWhisperProvider(
+          manager: _modelManager,
+          model: m,
+          language: _speechLanguage,
+        );
       }
     }
     return const NoTranscriptionProvider();
@@ -356,12 +378,17 @@ class _NotesHomePageState extends State<NotesHomePage>
       _notes = notes;
       _trash = trash;
       _providerId = settings['provider'] ?? 'none';
+      final language = settings['speechLanguage'] ?? 'auto';
+      _speechLanguage = ['auto', 'te', 'hi', 'en'].contains(language)
+          ? language
+          : 'auto';
       _profileName = settings['profileName'] ?? '';
       _profileLanguages = (settings['profileLanguages'] ?? '')
           .split(',')
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList();
+      _geminiConsent = settings['geminiConsent'] == geminiConsentVersion;
       _cloudConsent = settings['cloudConsent'] == 'true';
       _managedConnection = settings['deviceConnection'] == 'true';
       _cloudEndpoint = cloudToken.isNotEmpty ? kCloudEndpoint : '';
@@ -698,9 +725,8 @@ class _NotesHomePageState extends State<NotesHomePage>
         );
         continue;
       }
-      final title = n.summary.isNotEmpty
-          ? n.summary
-          : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+      final title =
+          'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
       await _notifications.scheduleNoteReminder(
         _reminderNotificationId(n),
         title,
@@ -709,9 +735,8 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
-  String _reminderTitle(Note n) => n.summary.isNotEmpty
-      ? n.summary
-      : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+  String _reminderTitle(Note n) =>
+      'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
 
   /// Stable notification id for a note's reminder. String hash codes in
   /// Dart are content-based, so this survives restarts; reminders and
@@ -734,6 +759,8 @@ class _NotesHomePageState extends State<NotesHomePage>
           valueListenable: _rev,
           builder: (_, __, ___) => TranscriptionSettingsPage(
             providerId: _providerId,
+            speechLanguage: _speechLanguage,
+            onSetSpeechLanguage: _setSpeechLanguage,
             cloudConfigured: _cloudConfigured,
             onConnectDevice: _connectDevice,
             onCheckConnection: _cloudConsent ? _checkDeviceConnection : null,
@@ -838,9 +865,8 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   Future<bool> _setNoteReminder(Note n, DateTime when) async {
-    final title = n.summary.isNotEmpty
-        ? n.summary
-        : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+    final title =
+        'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
     final ok = await _notifications.scheduleNoteReminder(
       _reminderNotificationId(n),
       title,
@@ -872,19 +898,38 @@ class _NotesHomePageState extends State<NotesHomePage>
 
   Future<void> _openReview(Note n) async {
     final isWav = n.audioPath.toLowerCase().endsWith('.wav');
-    final canTranscribe = _providerId == 'cloud'
-        ? _cloudConfigured
-        : _providerId != 'none' && isWav;
-    final reason = isWav
+    final reviewProvider =
+        n.speechProgress.isNotEmpty && n.speechJobProvider.isNotEmpty
+        ? n.speechJobProvider
+        : _providerId;
+    final canTranscribe =
+        !n.speechJobCanceled &&
+        ((reviewProvider == 'cloud' || reviewProvider == 'gemini')
+            ? _cloudConfigured
+            : reviewProvider != 'none' && isWav);
+    final reason = n.speechJobCanceled
+        ? 'Remaining transcription was canceled. Completed sections and original audio are kept.'
+        : n.speechProgress.isNotEmpty
+        ? 'This speech job is paused. Connect its original cloud service to resume; completed sections and original audio are kept.'
+        : isWav
         ? 'Transcription is off. Open Settings to choose a provider.'
         : 'Only WAV recordings can be transcribed on-device. Older m4a notes can be shared out instead.';
     await Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => ReviewScreen(
           note: n,
+          speechUpdates: _rev,
           canTranscribe: canTranscribe,
           transcribeUnavailableReason: reason,
           onTranscribe: canTranscribe ? () => _transcribeNote(n) : null,
+          onPauseSpeech:
+              n.speechJobProvider == 'gemini' || _providerId == 'gemini'
+              ? () => _pauseSpeech(n)
+              : null,
+          onCancelSpeech:
+              n.speechJobProvider == 'gemini' || _providerId == 'gemini'
+              ? () => _cancelSpeech(n)
+              : null,
           onShareAudio: () => _shareNote(n),
           onExport: () => _chooseExport([n]),
           onDelete: () => _deleteNote(n),
@@ -1229,7 +1274,9 @@ class _NotesHomePageState extends State<NotesHomePage>
     required String endpoint,
     required String token,
     Map<String, String>? states,
+    String language = 'auto',
   }) {
+    _speechLanguage = language;
     _providerId = 'cloud';
     _cloudEndpoint = endpoint;
     _cloudToken = token;
@@ -1254,6 +1301,8 @@ class _NotesHomePageState extends State<NotesHomePage>
         await _setCloudState(id, null);
         continue;
       }
+      if (n.speechJobProvider == 'gemini' && _cloudStates[id] != 'pending')
+        continue;
       await _transcribeNote(n, silent: true);
     }
   }
@@ -1264,7 +1313,10 @@ class _NotesHomePageState extends State<NotesHomePage>
     } else {
       _cloudStates[noteId] = state;
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      setState(() {});
+      _rev.value++;
+    }
     try {
       await _queue?.save(_cloudStates);
     } catch (_) {
@@ -1274,23 +1326,99 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
+  Future<void> _pauseSpeech(Note n) async {
+    _speechPauseGeneration[n.id] = (_speechPauseGeneration[n.id] ?? 0) + 1;
+    _cancelPendingRetry(n.id);
+    n.speechProgress = 'Transcription paused by you. Completed sections and original audio are kept. Tap Transcribe now to resume.';
+    await _setCloudState(n.id, 'paused-by-user');
+    await _store.save(_notes);
+  }
+
+  Future<void> _cancelSpeech(Note n) async {
+    if (_activeTranscriptions.contains(n.id)) {
+      await _pauseSpeech(n);
+      _snack(
+        'The current section can still finish. Remaining work is paused. Cancel after it finishes.',
+      );
+      return;
+    }
+    final yes = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cancel remaining transcription?'),
+        content: const Text(
+          'Unsent sections will not be processed. Completed sections, earlier notes and original audio stay on this phone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep job'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Cancel remaining'),
+          ),
+        ],
+      ),
+    );
+    if (yes != true) return;
+    if (_activeTranscriptions.contains(n.id)) {
+      await _pauseSpeech(n);
+      _snack(
+        'The current section is finishing. Remaining work is paused; cancel after it finishes.',
+      );
+      return;
+    }
+    try {
+      final dir =
+          widget.debugDirectory ?? await getApplicationDocumentsDirectory();
+      await GeminiTranscriptionProvider.cancelRemaining(dir, n.id);
+      _cancelPendingRetry(n.id);
+      n.speechJobCanceled = true;
+      n.speechProgress = 'Remaining transcription canceled. Completed sections and original audio are kept.';
+      await _setCloudState(n.id, null);
+      await _store.save(_notes);
+    } catch (_) {
+      _snack('Could not save cancellation. Pause the job and try again.');
+    }
+  }
+
+  @visibleForTesting
+  Future<void> debugPauseSpeech(Note n) => _pauseSpeech(n);
+  @visibleForTesting
+  void debugConfigureGemini({
+    required String endpoint,
+    required String token,
+    bool consent = true,
+  }) {
+    debugConfigureCloud(endpoint: endpoint, token: token);
+    _providerId = 'gemini';
+    _geminiConsent = consent;
+  }
+
   Future<TranscriptResult> _transcribeNote(
     Note n, {
     bool silent = false,
   }) async {
+    if (n.speechJobCanceled)
+      return const TranscriptResult(
+        status: TranscriptionStatus.failed,
+        providerId: 'gemini',
+        error: 'Remaining transcription was canceled. Completed text and original audio are kept.',
+      );
     if (_activeTranscriptions.contains(n.id)) {
       return TranscriptResult(
         status: TranscriptionStatus.pending,
         providerId: _providerId,
       );
     }
-    if (_providerId == 'cloud' && !silent) {
+    if ((_providerId == 'cloud' || _providerId == 'gemini') && !silent) {
       // Android 13+ asks once; the app fully works without the grant.
       try {
         await Permission.notification.request();
       } catch (_) {}
     }
-    if (_providerId == 'cloud' && _cloudStates[n.id] == 'pending' && !silent) {
+    if (_cloudStates[n.id] == 'pending' && !silent) {
       _snack('Already sent for transcription - waiting for the result.');
       return const TranscriptResult(
         status: TranscriptionStatus.pending,
@@ -1298,16 +1426,80 @@ class _NotesHomePageState extends State<NotesHomePage>
       );
     }
     final generation = _noteGeneration[n.id] ?? 0;
+    final pauseGeneration = _speechPauseGeneration[n.id] ?? 0;
     _activeTranscriptions.add(n.id);
     setState(() => _transcribingNoteId = n.id);
-    final provider = _provider;
-    if (provider is CloudTranscriptionProvider) {
-      provider.noteId = n.id;
-      // Persist BEFORE upload, including the very first attempt.
-      await _setCloudState(n.id, 'pending');
+    var provider = _provider;
+    // A queued legacy Cloudflare run never migrates to Gemini on a default change.
+    final queued =
+        _cloudStates.containsKey(n.id) ||
+        (n.speechJobProvider == 'gemini' && n.speechProgress.isNotEmpty);
+    final route = queued
+        ? (n.speechJobProvider.isEmpty ? 'cloud' : n.speechJobProvider)
+        : _providerId;
+    if (route == 'gemini') {
+      if (!_geminiConsent || !_cloudConfigured) {
+        _activeTranscriptions.remove(n.id);
+        setState(() => _transcribingNoteId = null);
+        return const TranscriptResult(
+          status: TranscriptionStatus.failed,
+          providerId: 'gemini',
+          error: 'Connect cloud access and agree to the Gemini notice in Settings first.',
+        );
+      }
+      final docs =
+          widget.debugDirectory ?? await getApplicationDocumentsDirectory();
+      provider = GeminiTranscriptionProvider(
+        endpoint: _cloudEndpoint,
+        token: _cloudToken,
+        noteId: n.id,
+        directory: docs,
+        language: _speechLanguage,
+        deliberateNewRun: !queued && !silent,
+      );
+      n.speechJobProvider = 'gemini';
+      try {
+        await _store.save(_notes);
+        await _setCloudState(n.id, 'pending');
+      } catch (_) {
+        _activeTranscriptions.remove(n.id);
+        setState(() => _transcribingNoteId = null);
+        return const TranscriptResult(
+          status: TranscriptionStatus.failed,
+          providerId: 'gemini',
+          error: 'Could not save the speech job. No audio sent.',
+        );
+      }
+    } else if (queued && route == 'cloud') {
+      provider = CloudTranscriptionProvider(
+        endpoint: _cloudEndpoint,
+        token: _cloudToken,
+        language: n.speechRequestLanguage,
+      );
     }
     TranscriptResult result;
     try {
+      if (provider is CloudTranscriptionProvider) {
+        n.speechJobProvider = 'cloud';
+        final queued = _cloudStates.containsKey(n.id);
+        if (!silent &&
+            (!queued ||
+                (n.speechRequestId.isNotEmpty &&
+                    n.speechRequestLanguage != _speechLanguage))) {
+          n.startSpeechRequest(_speechLanguage);
+        }
+        // Both new runs and retries need a durable key before audio leaves.
+        // A failed earlier save must not become an untrackable retry.
+        await _store.save(_notes);
+        provider = CloudTranscriptionProvider(
+          endpoint: _cloudEndpoint,
+          token: _cloudToken,
+          language: n.speechRequestId.isEmpty
+              ? 'auto' // Legacy queued uploads were always Auto.
+              : n.speechRequestLanguage,
+        )..noteId = n.speechRequestId.isEmpty ? n.id : n.speechRequestId;
+        await _setCloudState(n.id, 'pending');
+      }
       result = await provider.transcribe(n.audioPath);
     } catch (_) {
       result = TranscriptResult(
@@ -1329,14 +1521,31 @@ class _NotesHomePageState extends State<NotesHomePage>
         error: 'Note deleted; result not applied.',
       );
     }
+    if (provider.id == 'gemini' &&
+        (_speechPauseGeneration[n.id] ?? 0) != pauseGeneration &&
+        result.status != TranscriptionStatus.done) {
+      if (result.text.isNotEmpty) n.speechPartialTranscript = result.text;
+      await _setCloudState(n.id, 'paused-by-user');
+      await _store.save(_notes);
+      return TranscriptResult(
+        status: TranscriptionStatus.failed,
+        providerId: 'gemini',
+        error: n.speechProgress,
+        text: n.speechPartialTranscript,
+      );
+    }
     if (result.status == TranscriptionStatus.done) {
+      n.speechProgress = '';
+      n.speechPartialTranscript = '';
       setState(() {
-        n.speakersSeparated =
-            result.speakersSeparated ?? (provider.isLocalOnly ? false : null);
-        n.transcriptionEngine = result.engine;
-        n.originalTranscript = result.text;
-        n.transcript = result.text;
-        if (result.summary.isNotEmpty) n.summary = result.summary;
+        n.applySpeechResult(
+          text: result.text,
+          engine: result.engine,
+          provider: result.providerId,
+          language: result.requestedLanguage,
+          speakers:
+              result.speakersSeparated ?? (provider.isLocalOnly ? false : null),
+        );
       });
       _cancelPendingRetry(n.id);
       try {
@@ -1347,29 +1556,36 @@ class _NotesHomePageState extends State<NotesHomePage>
       }
       if (silent) {
         // A background retry finished while nobody was watching: say so.
-        final title = n.summary.isNotEmpty
-            ? n.summary
-            : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+        final title =
+            'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
         _notifications.notifyTranscriptReady(title);
       }
     } else if (result.status == TranscriptionStatus.pending) {
+      n.speechProgress = result.error ?? 'Transcription in progress';
+      if (result.text.isNotEmpty) n.speechPartialTranscript = result.text;
+      await _store.save(_notes);
       await _setCloudState(n.id, 'pending');
       // A 202 means the Worker already has (or is finishing) this note:
       // poll for the stored result instead of waiting for the next launch.
-      _schedulePendingRetry(n);
+      _schedulePendingRetry(
+        n,
+        seconds: provider.id == 'gemini' ? result.retryAfterSeconds : null,
+      );
       if (!silent) {
         _snack('Sent for transcription - the note updates when it is ready.');
       }
-    } else if (_providerId == 'cloud') {
+    } else if (provider.id == 'cloud' || provider.id == 'gemini') {
+      n.speechProgress = result.error ?? 'Transcription paused';
+      if (result.text.isNotEmpty) n.speechPartialTranscript = result.text;
+      await _store.save(_notes);
       // Cloud failures stay queued and retry on the next app start; the
       // failure path deletes nothing. The note shows the honest state.
       await _setCloudState(n.id, result.error ?? 'failed');
       if (silent) {
         // A background attempt failed while nobody was watching: surface
         // it, with the safety guarantee in the same breath.
-        final title = n.summary.isNotEmpty
-            ? n.summary
-            : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+        final title =
+            'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
         _notifications.notifyTranscriptionFailed(title);
       }
       if (!silent) {
@@ -1414,11 +1630,56 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   Future<void> _setProvider(String id) async {
+    if (id == 'gemini') {
+      if (!_cloudConfigured) {
+        _snack('Connect family cloud access first.');
+        return;
+      }
+      if (!_geminiConsent) {
+        final agreed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Use Gemini?'),
+            content: const SingleChildScrollView(
+              child: Text(
+                'Audio goes through the private Cloudflare service to Google Gemini. On the free tier Google may use your audio and text to improve products, and human reviewers may review it. Do not submit sensitive, confidential or personal information, including identifiable farmer interviews.\n\nYou must be 18+ and using this for professional or business purposes with adult users. Agree only for yourself, not other family users.\n\nLong recordings process in sections with visible progress. Shared free quotas can pause work; audio stays on this phone. No paid billing, summaries or automatic provider fallback. Stopping a recording does not upload it. Only tap Transcribe now for permitted recordings.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('I agree for my recordings'),
+              ),
+            ],
+          ),
+        );
+        if (agreed != true || !mounted) return;
+        try {
+          final response = await GeminiTranscriptionProvider.request(
+            endpoint: _cloudEndpoint,
+            token: _cloudToken,
+            path: 'consent',
+          );
+          if (response['status'] != 'accepted')
+            throw StateError('Consent not accepted');
+          await _settings.save({'geminiConsent': geminiConsentVersion});
+          _geminiConsent = true;
+        } catch (_) {
+          _snack('Could not save Gemini consent. No audio was sent.');
+          return;
+        }
+      }
+    }
     setState(() => _providerId = id);
     try {
       await _settings.save({
         'provider': id,
         'cloudConsent': _cloudConsent.toString(),
+        'geminiConsent': _geminiConsent ? geminiConsentVersion : '',
         'deviceConnection': _managedConnection.toString(),
       });
     } catch (_) {
@@ -1460,11 +1721,13 @@ class _NotesHomePageState extends State<NotesHomePage>
       idToken = identity.token;
     }
     _cloudConsent = true;
+    _geminiConsent = false;
     _managedConnection = true;
     try {
       await _settings.save({
         'provider': _providerId,
         'cloudConsent': 'true',
+        'geminiConsent': '',
         'deviceConnection': 'true',
       });
     } catch (_) {
@@ -1520,9 +1783,12 @@ class _NotesHomePageState extends State<NotesHomePage>
       } else {
         if (_managedConnection) {
           await _tokenStore.clear();
+          _geminiConsent = false;
+          await _settings.save({'geminiConsent': ''});
           _cloudToken = '';
           _cloudEndpoint = '';
-          if (_providerId == 'cloud') _providerId = 'none';
+          if (_providerId == 'cloud' || _providerId == 'gemini')
+            _providerId = 'none';
         }
         setState(
           () => _connectionState = switch (status) {
@@ -1565,23 +1831,37 @@ class _NotesHomePageState extends State<NotesHomePage>
       }
     }
     _cloudConsent = false;
+    _geminiConsent = false;
     try {
       await _tokenStore.clear();
     } catch (_) {}
     setState(() {
       _cloudToken = '';
       _cloudEndpoint = '';
-      if (_providerId == 'cloud') _providerId = 'none';
+      if (_providerId == 'cloud' || _providerId == 'gemini')
+        _providerId = 'none';
     });
     try {
       await _settings.save({
         'provider': _providerId,
         'cloudConsent': _cloudConsent.toString(),
+        'geminiConsent': _geminiConsent ? geminiConsentVersion : '',
         'deviceConnection': _managedConnection.toString(),
       });
     } catch (_) {}
     _snack('This phone is unlinked. Recordings stay on the phone.');
     return true;
+  }
+
+  Future<void> _setSpeechLanguage(String language) async {
+    if (!['auto', 'te', 'hi', 'en'].contains(language)) return;
+    try {
+      await _settings.save({'speechLanguage': language});
+      setState(() => _speechLanguage = language);
+      _rev.value++;
+    } catch (_) {
+      _snack('Could not save the speech language setting.');
+    }
   }
 
   Future<void> _saveProfile(String name, List<String> languages) async {
@@ -1641,6 +1921,8 @@ class _NotesHomePageState extends State<NotesHomePage>
             profileLanguages: _profileLanguages,
             onSaveProfile: _saveProfile,
             providerId: _providerId,
+            speechLanguage: _speechLanguage,
+            onSetSpeechLanguage: _setSpeechLanguage,
             cloudConfigured: _cloudConfigured,
             onConnectDevice: _connectDevice,
             onCheckConnection: _cloudConsent ? _checkDeviceConnection : null,
@@ -1918,7 +2200,7 @@ class _ConnectDeviceDialogState extends State<_ConnectDeviceDialog> {
               title: Text('What is shared and when'),
               children: [
                 Text(
-                  'Transcribe now sends that note\'s audio to the private family service on Cloudflare for AI transcription and a short summary. Previously requested unfinished jobs can retry when you reopen the app. Connecting alone sends no audio. Shared free daily limits apply.\n\nThe service checks your Google identity and stores your email, Google account ID, phone label and access status. Google sign-in does not replace this audio-sharing consent. Removing your account from the family list revokes access for later requests.',
+                  'Transcribe now sends that note\'s audio to the private family service on Cloudflare for AI transcription. Automatic summaries are temporarily disabled after inaccurate output. Previously requested unfinished jobs can retry when you reopen the app. Connecting alone sends no audio. Shared free daily limits apply.\n\nThe service checks your Google identity and stores your email, Google account ID, phone label and access status. Google sign-in does not replace this audio-sharing consent. Removing your account from the family list revokes access for later requests.',
                 ),
               ],
             ),

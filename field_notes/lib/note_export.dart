@@ -47,6 +47,17 @@ String notesText(List<Note> notes) {
     if (n.details.isNotEmpty) out.writeln('Added details\n${n.details}\n');
     if (n.transcriptionEngine.isNotEmpty)
       out.writeln('Transcription engine: ${n.transcriptionEngine}');
+    if (n.transcriptionProvider.isNotEmpty)
+      out.writeln('Transcription provider: ${n.transcriptionProvider}');
+    out.writeln(
+      'Language setting: ${n.transcriptionLanguage} (not a verified detected language)',
+    );
+    for (final old in n.previousTranscripts)
+      out.writeln('Earlier transcript retained (not current)\n$old\n');
+    for (final old in n.previousGeneratedSummaries)
+      out.writeln(
+        'Earlier unverified AI draft (not from current transcript)\n$old\n',
+      );
     if (n.speakersSeparated == false)
       out.writeln('Speakers were not separated.');
     out.writeln('----------------------------------------\n');

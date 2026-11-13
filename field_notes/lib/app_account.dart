@@ -30,7 +30,8 @@ const kAppAccountConfigured =
 /// App identity only. Notes remain on this phone; this class never uploads,
 /// reassigns or deletes notes, and never grants family or Calendar access.
 class AppAccount extends ChangeNotifier {
-  AppAccount({FirebaseAuth? auth}) : _auth = auth; // Injectable Firebase test adapter.
+  AppAccount({FirebaseAuth? auth})
+    : _auth = auth; // Injectable Firebase test adapter.
   FirebaseAuth? _auth;
   Future<void>? _ready;
   bool busy = false;

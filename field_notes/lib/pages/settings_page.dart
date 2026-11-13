@@ -14,6 +14,8 @@ class SettingsPage extends StatelessWidget {
     this.profileLanguages = const [],
     this.onSaveProfile,
     required this.providerId,
+    this.speechLanguage = 'auto',
+    this.onSetSpeechLanguage,
     this.cloudConfigured = false,
     required this.modelInstalled,
     required this.downloadingModelId,
@@ -45,6 +47,8 @@ class SettingsPage extends StatelessWidget {
   onSaveProfile;
 
   final String providerId;
+  final String speechLanguage;
+  final Future<void> Function(String)? onSetSpeechLanguage;
   final bool cloudConfigured;
   final Map<String, bool> modelInstalled;
   final String? downloadingModelId;
@@ -75,6 +79,10 @@ class SettingsPage extends StatelessWidget {
 
   String _providerSummary() {
     if (providerId == 'none') return 'Off - notes stay as recordings';
+    if (providerId == 'gemini')
+      return cloudConfigured
+          ? 'Gemini - non-sensitive speech only'
+          : 'Gemini selected, not connected';
     if (providerId == 'cloud') {
       return cloudConfigured
           ? 'Cloud, private service'
@@ -673,6 +681,8 @@ class TranscriptionSettingsPage extends StatelessWidget {
   const TranscriptionSettingsPage({
     super.key,
     required this.providerId,
+    this.speechLanguage = 'auto',
+    this.onSetSpeechLanguage,
     this.cloudConfigured = false,
     required this.modelInstalled,
     required this.downloadingModelId,
@@ -688,6 +698,8 @@ class TranscriptionSettingsPage extends StatelessWidget {
   });
 
   final String providerId;
+  final String speechLanguage;
+  final Future<void> Function(String)? onSetSpeechLanguage;
   final bool cloudConfigured;
   final Map<String, bool> modelInstalled;
   final String? downloadingModelId;
@@ -751,6 +763,21 @@ class TranscriptionSettingsPage extends StatelessWidget {
                 ),
                 // Not connected = genuinely unavailable, not a dead action
                 // that pretends picking it will work.
+                onChanged: cloudConfigured && downloadingModelId == null
+                    ? (v) => onSetProvider(v!)
+                    : null,
+              ),
+              RadioListTile<String>(
+                value: 'gemini',
+                groupValue: providerId,
+                activeColor: FnColors.primary,
+                title: const Text(
+                  'Gemini - non-sensitive professional speech',
+                  style: FnText.body,
+                ),
+                subtitle: const Text(
+                  'Optional Google free-tier processing with human review and product improvement. Long recordings use resumable sections; shared free limits can pause work. Separate consent required. No summaries or silent fallback.',
+                ),
                 onChanged: cloudConfigured && downloadingModelId == null
                     ? (v) => onSetProvider(v!)
                     : null,
@@ -897,6 +924,41 @@ class TranscriptionSettingsPage extends StatelessWidget {
               ],
             ],
           ),
+          if (onSetSpeechLanguage != null) ...[
+            const _GroupLabel('Speech language'),
+            _SettingsGroup(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.all(16),
+                  child: Text(
+                    'Auto is the default for Telugu, Hindi, English and mixed speech. Detection can be wrong. Choose a language only as a fallback, then check the words against the audio.',
+                    style: FnText.caption,
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                  child: Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    children: [
+                      for (final entry in const {
+                        'auto': 'Auto',
+                        'te': 'Telugu',
+                        'hi': 'Hindi',
+                        'en': 'English',
+                      }.entries)
+                        ChoiceChip(
+                          label: Text(entry.value),
+                          selected: speechLanguage == entry.key,
+                          onSelected: (_) => onSetSpeechLanguage!(entry.key),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 16),
+          ],
         ],
       ),
     );

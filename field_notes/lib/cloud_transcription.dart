@@ -19,6 +19,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
   CloudTranscriptionProvider({
     required this.endpoint,
     required this.token,
+    this.language = 'auto',
     HttpClient Function()? clientFactory,
   }) : _clientFactory = clientFactory ?? HttpClient.new;
 
@@ -28,6 +29,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
 
   /// Per-user bearer token issued at enrollment. Never hardcoded.
   final String token;
+  final String language;
 
   /// Set before each send/retry: the Worker dedupes retries of the same note
   /// under this id (durable, server-side idempotency key).
@@ -90,6 +92,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
         'application/octet-stream',
       );
       if (noteId.isNotEmpty) req.headers.set('X-Note-Id', noteId);
+      req.headers.set('X-Audio-Language', language);
       // Duration is deliberately NOT sent: the Worker derives it from the
       // actual audio bytes, so client-reported numbers are never trusted
       // for budget accounting.
@@ -132,6 +135,13 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
     }
     final status = j['status'] as String? ?? 'failed';
     if (statusCode == 200 && status == 'done') {
+      if ((j['text'] as String? ?? '').trim().isEmpty) {
+        return const TranscriptResult(
+          status: TranscriptionStatus.failed,
+          providerId: 'cloud',
+          error: 'No usable transcript was returned. Your earlier words and audio were kept.',
+        );
+      }
       return TranscriptResult(
         status: TranscriptionStatus.done,
         providerId: 'cloud',
@@ -139,6 +149,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
         summary: j['summary'] as String? ?? '',
         speakersSeparated: j['speakers'] is bool ? j['speakers'] as bool : null,
         engine: j['engine'] as String? ?? '',
+        requestedLanguage: j['requestedLanguage'] as String? ?? 'unknown',
       );
     }
     if (statusCode == 202 || status == 'pending') {

@@ -23,10 +23,10 @@ class RecordingStopper {
     required Future<void> Function(String? path) onSettled,
     required void Function() onUnknown,
     Duration timeout = const Duration(seconds: 10),
-  })  : _stopNative = stopNative,
-        _onSettled = onSettled,
-        _onUnknown = onUnknown,
-        _timeout = timeout;
+  }) : _stopNative = stopNative,
+       _onSettled = onSettled,
+       _onUnknown = onUnknown,
+       _timeout = timeout;
 
   /// Issues the platform stop; returns the audio path (or null).
   final Future<String?> Function() _stopNative;

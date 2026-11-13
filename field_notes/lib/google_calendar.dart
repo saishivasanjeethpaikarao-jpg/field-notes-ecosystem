@@ -32,7 +32,7 @@ const kGoogleCalendarScope =
 const kFieldNotesCalendarName = 'Field Notes';
 
 /// What an inserted calendar event looks like for one note. Pure and
-/// testable: the title is the summary when one exists, the description
+/// testable: the title uses the recording date, the description
 /// carries the details, and the event spans the recording window.
 class NoteCalendarEvent {
   NoteCalendarEvent({
@@ -48,9 +48,7 @@ class NoteCalendarEvent {
   final DateTime end;
 
   static NoteCalendarEvent build(Note n) {
-    final title = n.summary.isNotEmpty
-        ? n.summary
-        : 'Field visit - ${n.createdAt.day}/${n.createdAt.month}';
+    final title = 'Field visit - ${n.createdAt.day}/${n.createdAt.month}';
     final parts = <String>[
       if (n.details.isNotEmpty) n.details,
       'Recorded with Field Notes (${n.durationSec ~/ 60} min).',

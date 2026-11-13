@@ -49,7 +49,7 @@ jobs:
 
       - name: Worker security and device tests
         working-directory: worker
-        run: node --test test/worker.test.mjs
+        run: node --test test/*.test.mjs
 
       # Debug APK installs alongside the old v1.2.0 app (different package id
       # ai.arena.fieldnotes). Signing: shared debug keystore comes from the
@@ -74,7 +74,7 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='12' versionName='1.10.0'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='13' versionName='1.11.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
@@ -98,3 +98,4 @@ jobs:
           name: field-notes-debug-apk
           path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
           retention-days: 30
+
