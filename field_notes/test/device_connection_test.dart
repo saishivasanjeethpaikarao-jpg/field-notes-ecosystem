@@ -71,6 +71,8 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Settings'));
       await t.pumpAndSettle();
+      await t.tap(find.byIcon(Icons.graphic_eq));
+      await t.pumpAndSettle();
       await t.runAsync(() => t.tap(find.text('Connect cloud transcription')));
       await t.pumpAndSettle();
       expect(find.textContaining('One owner approval'), findsOneWidget);
@@ -91,7 +93,15 @@ void main() {
       );
       expect(uploads, 0);
       final proof = secure['cloud_device_installation'];
-      await t.ensureVisible(find.text('Check connection'));
+      // The dock is taller than the old NavigationBar, so this button can
+      // sit just outside the settings viewport: find it in the cache extent
+      // and scroll it into view instead of ensureVisible (whose onstage
+      // finder cannot see it there).
+      await t.scrollUntilVisible(
+        find.text('Check connection', skipOffstage: false),
+        80,
+        scrollable: find.byType(Scrollable).last,
+      );
       await t.pumpAndSettle();
       await t.runAsync(() => t.tap(find.text('Check connection')));
       await t.pump(const Duration(milliseconds: 500));
@@ -100,8 +110,15 @@ void main() {
       expect(calls, ['request', 'status']);
       expect(secure['cloud_bearer_token'], proof);
       expect(uploads, 0);
+      // The restyled settings groups can push this below the viewport.
+      await t.scrollUntilVisible(
+        find.text('Unlink this phone', skipOffstage: false),
+        80,
+        scrollable: find.byType(Scrollable).last,
+      );
+      await t.pumpAndSettle();
       expect(find.text('Unlink this phone'), findsOneWidget);
-      final state = t.state(find.byType(NotesHomePage)) as dynamic;
+      final state = t.state(find.byType(NotesHomePage, skipOffstage: false)) as dynamic;
       await t.runAsync(() async {
         state.didChangeAppLifecycleState(AppLifecycleState.resumed);
         await Future.delayed(const Duration(milliseconds: 100));
