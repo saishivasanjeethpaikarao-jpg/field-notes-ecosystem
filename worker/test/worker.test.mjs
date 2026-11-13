@@ -1068,3 +1068,14 @@ test('missing identity audience configuration never enables legacy enrollment by
   assert.equal((await r.json()).status,'family-sign-in-required');
   assert.equal(await canTranscribe(env,secretA),false);
 });
+
+
+test('owner device list explicitly reports legacy approval disabled for family-only setup', async () => {
+  const env = familyEnv();
+  const r = await deviceCall(env, '/v1/admin/devices', {}, true);
+  assert.equal(r.status, 200);
+  assert.equal((await r.json()).legacyEnrollmentEnabled, false);
+  const html = await (await worker.fetch(req('/manage', {method:'GET'}), env)).text();
+  assert.ok(html.includes("d.legacyEnrollmentEnabled?['approve','reject']:['reject']"));
+  assert.ok(html.includes('Manual approval and enrollment codes are off.'));
+});
