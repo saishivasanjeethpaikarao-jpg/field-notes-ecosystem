@@ -102,7 +102,10 @@ void main() {
     phoneView(tester);
     await tester.pumpWidget(app(const NotesHomePage()));
     await tester.pumpAndSettle();
-    expect(find.text('Tap to record a field visit'), findsOneWidget);
+    // Home now lands on Notes; open Record through the dock's center button.
+    await tester.tap(find.text('RECORD'));
+    await tester.pumpAndSettle();
+    expect(find.text('Tap the mic to record a field visit'), findsOneWidget);
     await expectLater(
       find.byType(NotesHomePage),
       matchesGoldenFile('home_screen.png'),
@@ -119,11 +122,12 @@ void main() {
           debugNotes: [],
           debugRecording: true,
           debugPocketMode: false,
+          debugInitialTab: 0,
         ),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('Keep the screen on'), findsOneWidget);
+    expect(find.textContaining('Keep the screen on', skipOffstage: false), findsOneWidget);
     await expectLater(
       find.byType(NotesHomePage),
       matchesGoldenFile('recording_no_pocket.png'),
@@ -154,7 +158,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Recovered - 00:00'), findsOneWidget);
+    expect(find.text('Recovered'), findsOneWidget);
     await expectLater(
       find.byType(NotesHomePage),
       matchesGoldenFile('notes_list_recovered.png'),
@@ -169,8 +173,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.settings_outlined));
     await tester.pumpAndSettle();
-    expect(find.textContaining('On-device Whisper tiny'), findsOneWidget);
-    expect(find.textContaining('On-device Whisper base'), findsOneWidget);
+    // Main Settings is short: entry rows only, no provider list.
+    expect(find.textContaining('On-device Whisper tiny', skipOffstage: false), findsNothing);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('settings_main.png'),
+    );
+    await tester.tap(find.byIcon(Icons.graphic_eq));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('On-device Whisper tiny', skipOffstage: false), findsOneWidget);
+    expect(find.textContaining('On-device Whisper base', skipOffstage: false), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('settings_sheet.png'),
@@ -185,9 +197,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.graphic_eq));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.textContaining('On-device Whisper tiny', skipOffstage: false),
+        80,
+        scrollable: find.byType(Scrollable).last,
+      );
       await tester.tap(find.textContaining('On-device Whisper tiny'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Download model'), findsOneWidget);
+      expect(find.textContaining('Download model', skipOffstage: false), findsOneWidget);
       await expectLater(
         find.byType(MaterialApp),
         matchesGoldenFile('settings_sheet_selected.png'),
@@ -239,14 +258,16 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ListTile));
+    await tester.tap(find.byKey(const Key('note-card-t2')));
     await tester.pumpAndSettle();
-    expect(find.text('Review note'), findsOneWidget);
+    expect(find.text('Field visit note'), findsOneWidget);
     // The recording card sits above the correction tools; scroll to them.
     await tester.scrollUntilVisible(
       find.textContaining('Dates mentioned'),
       120.0,
-      scrollable: find.byType(Scrollable).last,
+      // The page ListView, not the inner editable-field scrollable.
+      scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable'),
     );
     await tester.pumpAndSettle();
     expect(
@@ -258,6 +279,10 @@ void main() {
     await tester.drag(find.byType(ListView).first, const Offset(0, 800));
     await tester.pumpAndSettle();
     expect(find.text('Recording'), findsOneWidget);
+    // The audio file does not exist here: no "kept" claim may appear.
+    expect(find.text('Original audio kept'), findsNothing);
+    expect(find.text('The original recording is missing from this phone.'),
+        findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('review_screen.png'),
@@ -282,11 +307,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ListTile));
+    await tester.tap(find.byKey(const Key('note-card-audio-review')));
     await tester.pumpAndSettle();
     expect(find.text('Play'), findsOneWidget);
     expect(find.text('Share'), findsOneWidget);
     expect(find.text('Save audio'), findsOneWidget);
+    expect(find.text('Original audio kept'), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('review_recording.png'),
@@ -312,7 +338,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.ios_share));
+    await tester.tap(find.byTooltip('Note actions'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export or share'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Original audio (WAV / M4A)'));
     await tester.pumpAndSettle();
