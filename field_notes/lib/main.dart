@@ -23,6 +23,9 @@ import 'pages/settings_page.dart';
 import 'package:android_intent_plus/android_intent.dart';
 
 import 'google_calendar.dart';
+import 'app_account.dart';
+import 'pages/account_page.dart';
+import 'pages/calendar_review.dart';
 import 'note.dart';
 import 'review_screen.dart';
 import 'token_store.dart';
@@ -247,6 +250,7 @@ class _NotesHomePageState extends State<NotesHomePage>
   final RecordingGuard _recordingGuard = RecordingGuard();
 
   final _notifications = FieldNotesNotifications();
+  final _appAccount = AppAccount();
   final _pendingRetryTimers = <String, Timer>{};
 
   void _schedulePendingRetry(Note n) {
@@ -760,6 +764,23 @@ class _NotesHomePageState extends State<NotesHomePage>
     );
   }
 
+  Future<void> _openAccount() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AccountPage(
+          account: _appAccount,
+          beforeLeaving: () async {
+            if (_managedConnection && !await _unlinkCloud()) return false;
+            await _googleCalendar.disconnect();
+            if (mounted) setState(() {});
+            return true;
+          },
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _disconnectGoogleCalendar() async {
     if (_managedConnection && !await _unlinkCloud()) return;
     await _googleCalendar.disconnect();
@@ -772,8 +793,32 @@ class _NotesHomePageState extends State<NotesHomePage>
   /// the calendar app shows a prefilled editor and the user confirms there.
   /// No sign-in or permission needed; false when nothing handles it.
   Future<bool> _addNoteToCalendar(Note n) async {
-    if (kIsWeb || !Platform.isAndroid) return false;
     final spec = NoteCalendarEvent.build(n);
+    if (_googleCalendar.isConnected) {
+      final reviewedAccountId = _googleCalendar.connectedAccountId;
+      final reviewed = await reviewCalendarEvent(
+        context,
+        spec,
+        email: _googleCalendar.connectedEmail!,
+      );
+      if (reviewed == null) return true;
+      if (reviewedAccountId != _googleCalendar.connectedAccountId) {
+        if (mounted)
+          _snack(
+            'Google account changed. Review the event again before saving.',
+          );
+        return true;
+      }
+      final result = await _googleCalendar.addEventFor(n, reviewed: reviewed);
+      if (mounted)
+        _snack(
+          result.succeeded
+              ? 'Saved to your Field Notes Google Calendar.'
+              : result.error!,
+        );
+      return true;
+    }
+    if (kIsWeb || !Platform.isAndroid) return false;
     try {
       final intent = AndroidIntent(
         action: 'android.intent.action.INSERT',
@@ -1590,6 +1635,8 @@ class _NotesHomePageState extends State<NotesHomePage>
             onExport: _exportNotes,
           ),
           SettingsPage(
+            onOpenAccount: kAppAccountConfigured ? _openAccount : null,
+            accountEmail: _appAccount.email ?? '',
             profileName: _profileName,
             profileLanguages: _profileLanguages,
             onSaveProfile: _saveProfile,
