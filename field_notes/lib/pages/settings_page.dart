@@ -414,7 +414,7 @@ class SettingsPage extends StatelessWidget {
           _SettingsGroup(
             children: const [
               ListTile(
-                title: Text('Field Notes 1.9.1', style: FnText.body),
+                title: Text('Field Notes 1.10.0', style: FnText.body),
                 subtitle: Text('Made for family.'),
               ),
               Padding(
