@@ -1,6 +1,8 @@
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../fn_theme.dart';
 import '../main.dart' show formatDuration;
 import '../note.dart';
 
@@ -11,6 +13,7 @@ class NotesPage extends StatefulWidget {
   const NotesPage({
     super.key,
     required this.notes,
+    this.profileName = '',
     required this.providerId,
     required this.transcribingNoteId,
     this.cloudStates = const {},
@@ -24,6 +27,10 @@ class NotesPage extends StatefulWidget {
   });
 
   final List<Note> notes;
+
+  /// The name from the local profile (Settings > Your profile). Empty when
+  /// not set - the greeting stays impersonal then.
+  final String profileName;
   final String providerId;
   final String? transcribingNoteId;
 
@@ -74,87 +81,198 @@ class _NotesPageState extends State<NotesPage> {
     return '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}';
   }
 
-  Widget _buildNoteTile(BuildContext context, Note n) {
-    final processing = widget.transcribingNoteId == n.id;
+  /// The honest state of a note, driving the status chip. A waiting note
+  /// is never shown as done.
+  ({String label, Color bg, Color fg}) _statusFor(Note n) {
+    final cloud = widget.cloudStates[n.id];
+    if (widget.transcribingNoteId == n.id || cloud == 'pending') {
+      return (
+        label: 'Transcribing',
+        bg: FnColors.workingBg,
+        fg: FnColors.workingInk,
+      );
+    }
+    if (cloud != null && cloud != 'pending') {
+      return (label: 'Retry pending', bg: FnColors.workingBg, fg: Colors.red);
+    }
+    if (n.transcript.isNotEmpty || n.summary.isNotEmpty) {
+      return (label: 'Ready', bg: FnColors.readyBg, fg: FnColors.primary);
+    }
+    return (label: 'Recorded', bg: FnColors.chipBg, fg: FnColors.sandInk);
+  }
+
+  Widget _buildNoteCard(BuildContext context, Note n) {
+    final status = _statusFor(n);
     final canTranscribe =
         widget.providerId != 'none' &&
         n.audioPath.toLowerCase().endsWith('.wav') &&
         n.transcript.isEmpty;
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      child: ListTile(
-        leading: Icon(
-          processing
-              ? Icons.hourglass_top
-              : n.transcript.isEmpty
-              ? Icons.mic
-              : Icons.text_snippet_outlined,
-          color: Theme.of(context).colorScheme.primary,
-        ),
-        title: Text(_titleFor(n), maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Column(
+    final flags = <String>[
+      if (n.recovered) 'Recovered',
+      if (n.isEdited) 'Edited',
+      if (n.reviewed) 'Reviewed',
+    ];
+    final snippet = n.transcript.isNotEmpty
+        ? n.transcript
+        : (n.details.isNotEmpty ? n.details : 'Audio only - not transcribed yet.');
+    return Container(
+      key: Key('note-card-${n.id}'),
+      margin: const EdgeInsets.symmetric(horizontal: 18, vertical: 7),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: FnColors.card,
+        borderRadius: BorderRadius.circular(FnShape.cardRadius),
+        boxShadow: fnCardShadow(),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(FnShape.cardRadius),
+        onTap: () => widget.onOpenReview(n),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              '${n.recovered ? 'Recovered - ' : ''}${n.isEdited ? 'Edited - ' : ''}${n.reviewed ? 'Reviewed - ' : ''}${formatDuration(n.durationSec)}${n.transcript.isEmpty ? ' - audio only' : ''} - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (n.transcript.isNotEmpty)
-              Text(
-                n.transcript,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 12),
-              ),
-            if (processing)
-              const Text(
-                'Transcribing on this phone...',
-                style: TextStyle(fontSize: 12),
-              ),
-            if (!processing && widget.cloudStates[n.id] == 'pending')
-              const Text(
-                'Sent for transcription - waiting for the result',
-                style: TextStyle(fontSize: 12),
-              ),
-            if (!processing &&
-                widget.cloudStates[n.id] != null &&
-                widget.cloudStates[n.id] != 'pending')
-              const Text(
-                'Transcription did not finish - the app will retry',
-                style: TextStyle(fontSize: 12, color: Colors.red),
-              ),
-          ],
-        ),
-        onTap: () => widget.onOpenReview(n),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (processing)
-              const Padding(
-                padding: EdgeInsets.only(right: 8),
-                child: SizedBox(
-                  width: 20,
-                  height: 20,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: FnColors.badgeBg,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        DateFormat('d').format(n.createdAt),
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          color: FnColors.primary,
+                          height: 1,
+                        ),
+                      ),
+                      Text(
+                        DateFormat('MMM').format(n.createdAt).toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF4C6B50),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              )
-            else if (canTranscribe)
-              IconButton(
-                icon: const Icon(Icons.text_fields),
-                tooltip: 'Transcribe on this phone',
-                onPressed: () => widget.onTranscribe(n),
-              ),
-            if (widget.onDelete != null)
-              IconButton(
-                icon: const Icon(Icons.delete_outline),
-                tooltip: 'Delete note',
-                onPressed: () => widget.onDelete!(n),
-              ),
-            IconButton(
-              icon: const Icon(Icons.ios_share),
-              tooltip: 'Export or share note',
-              onPressed: () => widget.onShare(n),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        _titleFor(n),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FnText.title,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: FnText.caption,
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: status.bg,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    status.label,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: status.fg,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            Text(
+              snippet,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: FnText.body,
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                // A recovered note can have no reliable length
+                // metadata - say so instead of a fake 00:00.
+                _pill(
+                  n.durationSec > 0 ? formatDuration(n.durationSec) : 'unknown',
+                ),
+                for (final f in flags) ...[
+                  const SizedBox(width: 6),
+                  _pill(f),
+                ],
+                const Spacer(),
+                if (canTranscribe)
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    icon: const Icon(Icons.text_fields, size: 20),
+                    tooltip: 'Transcribe on this phone',
+                    color: FnColors.primary,
+                    onPressed: () => widget.onTranscribe(n),
+                  ),
+                PopupMenuButton<String>(
+                  icon: const Icon(
+                    Icons.more_vert,
+                    size: 20,
+                    color: FnColors.muted,
+                  ),
+                  tooltip: 'Note actions',
+                  onSelected: (v) {
+                    if (v == 'share') widget.onShare(n);
+                    if (v == 'delete') widget.onDelete?.call(n);
+                  },
+                  itemBuilder: (c) => [
+                    const PopupMenuItem(
+                      value: 'share',
+                      child: Text('Export or share'),
+                    ),
+                    if (widget.onDelete != null)
+                      const PopupMenuItem(
+                        value: 'delete',
+                        child: Text('Delete note'),
+                      ),
+                  ],
+                ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => widget.onOpenReview(n),
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: const BoxDecoration(
+                      color: FnColors.primary,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
         ),
@@ -162,68 +280,168 @@ class _NotesPageState extends State<NotesPage> {
     );
   }
 
+  Widget _pill(String text) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: FnColors.chipBg,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(text, style: FnText.chip),
+    );
+  }
+
+  String _greeting() {
+    final h = clock.now().hour;
+    final base = h < 12
+        ? 'Good morning'
+        : h < 17
+            ? 'Good afternoon'
+            : 'Good evening';
+    final name = widget.profileName.trim();
+    return name.isEmpty ? base : '$base, $name';
+  }
+
   @override
   Widget build(BuildContext context) {
     final visible = _visible;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Notes'),
-        actions: [
-          if (widget.onTrash != null)
-            IconButton(
-              icon: const Icon(Icons.delete_outline),
-              tooltip: 'Recently deleted',
-              onPressed: widget.onTrash,
-            ),
-          IconButton(
-            icon: const Icon(Icons.file_upload_outlined),
-            tooltip: 'Import notes',
-            onPressed: widget.onImport,
-          ),
-          IconButton(
-            icon: const Icon(Icons.file_download_outlined),
-            tooltip: 'Export notes',
-            onPressed: widget.onExport,
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          if (widget.notes.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: TextField(
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search notes',
-                  border: OutlineInputBorder(),
-                  isDense: true,
+      backgroundColor: FnColors.background,
+      body: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 12, 0),
+                child: Row(
+                  children: [
+                    const FnBrandMark(size: 44),
+                    const SizedBox(width: 12),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Field Notes', style: FnText.heading),
+                          Text(
+                            'Every visit, remembered',
+                            style: FnText.caption,
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (widget.onTrash != null)
+                      IconButton(
+                        icon: const Icon(
+                          Icons.delete_outline,
+                          color: FnColors.muted,
+                        ),
+                        tooltip: 'Recently deleted',
+                        onPressed: widget.onTrash,
+                      ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert, color: FnColors.muted),
+                      tooltip: 'Notes options',
+                      onSelected: (v) {
+                        if (v == 'import') widget.onImport();
+                        if (v == 'export') widget.onExport();
+                      },
+                      itemBuilder: (c) => const [
+                        PopupMenuItem(value: 'import', child: Text('Import notes')),
+                        PopupMenuItem(value: 'export', child: Text('Export notes')),
+                      ],
+                    ),
+                  ],
                 ),
-                onChanged: (v) => setState(() => _query = v),
               ),
             ),
-          Expanded(
-            child: widget.notes.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No notes yet. Record your first field visit.',
-                      style: TextStyle(fontSize: 16),
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      DateFormat('EEEE, d MMMM').format(clock.now()).toUpperCase(),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF8A846E),
+                        letterSpacing: 1.2,
+                      ),
                     ),
-                  )
-                : visible.isEmpty
-                ? const Center(
-                    child: Text(
-                      'No notes match your search.',
-                      style: TextStyle(fontSize: 16),
+                    const SizedBox(height: 4),
+                    Text(_greeting(), style: FnText.heading),
+                  ],
+                ),
+              ),
+            ),
+            if (widget.notes.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 14, 18, 4),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: FnColors.card,
+                      borderRadius: BorderRadius.circular(14),
+                      boxShadow: fnCardShadow(),
                     ),
-                  )
-                : ListView.builder(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    itemCount: visible.length,
-                    itemBuilder: (c, i) => _buildNoteTile(c, visible[i]),
+                    child: TextField(
+                      decoration: const InputDecoration(
+                        prefixIcon: Icon(Icons.search, color: FnColors.faint),
+                        hintText: 'Search notes, people, villages...',
+                        hintStyle: TextStyle(color: FnColors.faint),
+                        border: InputBorder.none,
+                        contentPadding: EdgeInsets.symmetric(vertical: 14),
+                      ),
+                      onChanged: (v) => setState(() => _query = v),
+                    ),
                   ),
-          ),
-        ],
+                ),
+              ),
+            if (widget.notes.isNotEmpty)
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
+                  child: Text(
+                    _query.trim().isEmpty
+                        ? 'Your notes'
+                        : '${visible.length} match${visible.length == 1 ? '' : 'es'}',
+                    style: const TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w700,
+                      color: FnColors.deepGreen,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.notes.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Text(
+                    'No notes yet. Record your first field visit.',
+                    style: TextStyle(fontSize: 16, color: FnColors.muted),
+                  ),
+                ),
+              )
+            else if (visible.isEmpty)
+              const SliverFillRemaining(
+                hasScrollBody: false,
+                child: Center(
+                  child: Text(
+                    'No notes match your search.',
+                    style: TextStyle(fontSize: 16, color: FnColors.muted),
+                  ),
+                ),
+              )
+            else
+              SliverList.builder(
+                itemCount: visible.length,
+                itemBuilder: (c, i) => _buildNoteCard(c, visible[i]),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          ],
+        ),
       ),
     );
   }
