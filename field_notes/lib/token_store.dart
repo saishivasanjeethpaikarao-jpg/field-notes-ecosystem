@@ -11,7 +11,7 @@ abstract class TokenStore {
 
 class SecureTokenStore implements TokenStore {
   SecureTokenStore([FlutterSecureStorage? storage])
-      : _storage = storage ?? const FlutterSecureStorage();
+    : _storage = storage ?? const FlutterSecureStorage();
 
   final FlutterSecureStorage _storage;
   static const _key = 'cloud_bearer_token';
@@ -20,8 +20,7 @@ class SecureTokenStore implements TokenStore {
   Future<String?> read() => _storage.read(key: _key);
 
   @override
-  Future<void> save(String token) =>
-      _storage.write(key: _key, value: token);
+  Future<void> save(String token) => _storage.write(key: _key, value: token);
 
   @override
   Future<void> clear() => _storage.delete(key: _key);
