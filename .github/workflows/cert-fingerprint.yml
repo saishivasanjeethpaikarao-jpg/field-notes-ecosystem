@@ -1,10 +1,8 @@
 name: cert-fingerprint
-
 # One-shot, manual: prints ONLY the public signing certificate fingerprints
 # of the shared debug keystore. No build, no APK, no secret output.
 on:
   workflow_dispatch:
-
 jobs:
   fingerprint:
     runs-on: ubuntu-latest
@@ -18,10 +16,14 @@ jobs:
           KS="$(mktemp)"
           trap 'rm -f "$KS"' EXIT
           printf '%s' "${{ secrets.FIELD_NOTES_DEBUG_KEYSTORE }}" | base64 -d > "$KS"
-          OUT="$(keytool -list -v -keystore "$KS" -storepass android -alias androiddebugkey 2>/dev/null)"
-          SHA1="$(printf '%s\n' "$OUT" | sed -nE 's/^ *SHA1: *([0-9A-F:]{59})$/\1/p' | head -1)"
-          SHA256="$(printf '%s\n' "$OUT" | sed -nE 's/^ *SHA256: *([0-9A-F:]{95})$/\1/p' | head -1)"
+          test -s "$KS" || { echo "KEYSTORE_DECODE_EMPTY"; exit 1; }
+          keytool -list -v -keystore "$KS" -storepass android -alias androiddebugkey > /tmp/kt.txt 2> /tmp/kt.err || { echo "KEYTOOL_FAILED"; head -c 300 /tmp/kt.err; rm -f /tmp/kt.txt /tmp/kt.err; exit 1; }
+          SHA1="$(tr -d '\r' < /tmp/kt.txt | grep -E '^[[:space:]]*SHA1:' | head -1 | sed -E 's/^[[:space:]]*SHA1:[[:space:]]*//')"
+          SHA256="$(tr -d '\r' < /tmp/kt.txt | grep -E '^[[:space:]]*SHA256:' | head -1 | sed -E 's/^[[:space:]]*SHA256:[[:space:]]*//')"
+          rm -f /tmp/kt.txt /tmp/kt.err
+          test -n "$SHA1" && test -n "$SHA256" || { echo "FINGERPRINT_PARSE_EMPTY"; exit 1; }
           echo "CERT_SHA1=$SHA1"
           echo "CERT_SHA256=$SHA256"
-          NORM="$(printf '%s' "$SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
-          test "$NORM" = '9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f' && echo "SHA256_MATCHES_ESTABLISHED_SIGNER=yes" || { echo "SHA256_MATCHES_ESTABLISHED_SIGNER=NO"; exit 1; }
+          WANT="9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f"
+          GOT="$(printf '%s' "$SHA256" | tr -d ':' | tr 'A-F' 'a-f')"
+          if [ "$GOT" = "$WANT" ]; then echo "SHA256_MATCHES_ESTABLISHED_SIGNER=yes"; else echo "SHA256_MATCHES_ESTABLISHED_SIGNER=NO"; exit 1; fi
