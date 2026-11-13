@@ -1,0 +1,71 @@
+name: emulator-boot-diag
+
+# Manual only. Boot diagnostic: starts the same AVD the runtime check used and
+# records why it does or does not come up. No app build, no scenarios.
+on:
+  workflow_dispatch:
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Free runner disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell
+          df -h /
+
+      - name: Boot the emulator and record everything
+        timeout-minutes: 11
+        shell: bash
+        run: |
+          set -u
+          mkdir -p diag
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          {
+            echo "== kvm"; ls -l /dev/kvm; id
+            echo "== cpu virt flags"; grep -c -E 'vmx|svm' /proc/cpuinfo
+          } > diag/host.txt 2>&1
+          sudo chmod a+rw /dev/kvm >> diag/host.txt 2>&1 || true
+          # Documented KVM permission rule for hosted Linux runners.
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules >> diag/host.txt 2>&1
+          sudo udevadm control --reload-rules >> diag/host.txt 2>&1 || true
+          sudo udevadm trigger --name-match=kvm >> diag/host.txt 2>&1 || true
+          ls -l /dev/kvm >> diag/host.txt 2>&1
+          which emulator adb avdmanager sdkmanager >> diag/host.txt 2>&1
+          emulator -version >> diag/host.txt 2>&1 || true
+          emulator -accel-check >> diag/host.txt 2>&1 || true
+          yes | sdkmanager 'system-images;android-35;google_apis;x86_64' > diag/sdk-install.txt 2>&1 || true
+          ls "$ANDROID_HOME/system-images/android-35/google_apis/x86_64" > diag/image-dir.txt 2>&1 || true
+          echo no | avdmanager create avd --force --name fncheck --package 'system-images;android-35;google_apis;x86_64' > diag/avd-create.txt 2>&1
+          echo "avd create exit=$?" >> diag/avd-create.txt
+          emulator -list-avds > diag/avd-list.txt 2>&1 || true
+          nohup emulator -avd fncheck -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -verbose > diag/emulator.log 2>&1 &
+          EMU=$!
+          echo "emulator pid=$EMU" > diag/launch.txt
+          BOOTED=false
+          for i in $(seq 1 90); do
+            sleep 4
+            if ! kill -0 "$EMU" 2>/dev/null; then echo "emulator process exited after about $((i*4))s" >> diag/launch.txt; break; fi
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then BOOTED=true; echo "booted after about $((i*4))s" >> diag/launch.txt; break; fi
+          done
+          echo "booted=$BOOTED" >> diag/launch.txt
+          adb devices -l > diag/adb-devices.txt 2>&1 || true
+          ps aux | grep -i qemu | grep -v grep > diag/ps.txt 2>&1 || true
+          df -h / > diag/df.txt 2>&1
+          adb shell getprop ro.build.fingerprint >> diag/launch.txt 2>&1 || true
+          adb emu kill > /dev/null 2>&1 || true
+          kill "$EMU" 2>/dev/null || true
+          echo "---- launch.txt"; cat diag/launch.txt
+          echo "---- host.txt"; cat diag/host.txt
+          echo "---- emulator.log (tail)"; tail -60 diag/emulator.log
+
+      - name: Upload diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: emulator-boot-diag
+          path: diag/*
+          retention-days: 7
+          if-no-files-found: warn
