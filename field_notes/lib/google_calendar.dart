@@ -2,6 +2,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/calendar/v3.dart' as cal;
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 
+import 'device_connection.dart';
 import 'note.dart';
 
 /// Web-application OAuth client ID of the Field Notes Google project. The
@@ -72,12 +73,77 @@ class GoogleCalendarResult {
   final String? error;
 }
 
+/// google_sign_in may be initialized exactly once per process. The nonce it is
+/// given is this install's proof hash. The service requires the signed token
+/// to echo it. Actual Android nonce behavior still needs native verification;
+/// this is not hardware attestation or single-use replay protection.
+class GoogleSignInSession {
+  static Future<void>? _ready;
+  static Future<String?> Function()? debugIdToken;
+  static bool? debugRequired;
+
+  /// Identity sign-in is part of the cloud request only when this build has a
+  /// Google client configured.
+  static bool get required => debugRequired ?? kGoogleServerClientId.isNotEmpty;
+
+  static Future<void> ensureInitialized() => _ready ??= _initialize();
+
+  static Future<void> _initialize() async {
+    final nonce = await DeviceConnection().proofHash();
+    await GoogleSignIn.instance.initialize(
+      serverClientId: kGoogleServerClientId.isEmpty
+          ? null
+          : kGoogleServerClientId,
+      nonce: nonce,
+    );
+  }
+
+  /// Identity only: no Calendar scope is requested here. Returns the Google ID
+  /// token, or a calm failure message. The token is sent only to the family
+  /// service with the access request and is never stored or logged.
+  static Future<({String? token, String? error})> idToken() async {
+    try {
+      if (debugIdToken != null) {
+        final t = await debugIdToken!();
+        return t == null
+            ? (
+                token: null,
+                error: 'Google sign-in was cancelled. Nothing was requested.',
+              )
+            : (token: t, error: null);
+      }
+      await ensureInitialized();
+      final account = await GoogleSignIn.instance.authenticate();
+      final token = account.authentication.idToken;
+      if (token == null || token.isEmpty) {
+        return (
+          token: null,
+          error:
+              'Google did not return a sign-in proof. Nothing was requested.',
+        );
+      }
+      return (token: token, error: null);
+    } on GoogleSignInException catch (e) {
+      return (
+        token: null,
+        error: e.code == GoogleSignInExceptionCode.canceled
+            ? 'Google sign-in was cancelled. Nothing was requested.'
+            : 'Could not sign in with Google (${e.code.name}). Nothing was requested.',
+      );
+    } catch (_) {
+      return (
+        token: null,
+        error: 'Could not sign in with Google. Nothing was requested.',
+      );
+    }
+  }
+}
+
 /// Sign-in + dedicated-calendar access behind [kGoogleCalendarConfigured].
 /// Platform behaviour cannot be unit-tested here; on-device verification
 /// happens after the console configuration lands.
 class GoogleCalendarConnector {
   static final GoogleSignIn _signIn = GoogleSignIn.instance;
-  static bool _initialized = false;
 
   GoogleSignInAccount? _account;
 
@@ -88,14 +154,7 @@ class GoogleCalendarConnector {
   /// is a failure with a calm message, not a crash.
   Future<GoogleCalendarResult> connect() async {
     try {
-      if (!_initialized) {
-        await _signIn.initialize(
-          serverClientId: kGoogleServerClientId.isEmpty
-              ? null
-              : kGoogleServerClientId,
-        );
-        _initialized = true;
-      }
+      await GoogleSignInSession.ensureInitialized();
       _account = await _signIn.authenticate(
         scopeHint: const [kGoogleCalendarScope],
       );
