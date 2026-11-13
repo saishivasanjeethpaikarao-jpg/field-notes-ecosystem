@@ -9,6 +9,8 @@ class SettingsPage extends StatelessWidget {
   const SettingsPage({
     super.key,
     this.profileName = '',
+    this.onOpenAccount,
+    this.accountEmail = '',
     this.profileLanguages = const [],
     this.onSaveProfile,
     required this.providerId,
@@ -33,6 +35,8 @@ class SettingsPage extends StatelessWidget {
 
   /// Local profile (this phone only): shown on the notes home greeting.
   final String profileName;
+  final VoidCallback? onOpenAccount;
+  final String accountEmail;
   final List<String> profileLanguages;
 
   /// Persists name + languages. Null hides the profile card (tests that do
@@ -274,6 +278,27 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [
+          if (onOpenAccount != null) ...[
+            _GroupLabel('App account'),
+            _SettingsGroup(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.account_circle_outlined),
+                  title: Text(
+                    accountEmail.isEmpty
+                        ? 'Sign in to Field Notes'
+                        : accountEmail,
+                  ),
+                  subtitle: const Text(
+                    'Email + app password or Google. Notes stay on this phone.',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: onOpenAccount,
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+          ],
           if (onSaveProfile != null) ...[
             _SettingsGroup(
               children: [
@@ -395,7 +420,7 @@ class SettingsPage extends StatelessWidget {
               Padding(
                 padding: EdgeInsets.fromLTRB(16, 0, 16, 14),
                 child: Text(
-                  'Notes are stored on this phone. Audio is sent for transcription only when you enable cloud transcription. Sharing and Calendar send only what you choose.',
+                  'Notes are stored on this phone. Audio uploads only after you tap Transcribe now for a note; unfinished requests may retry. Sharing and Calendar send only what you choose.',
                   style: FnText.caption,
                 ),
               ),
