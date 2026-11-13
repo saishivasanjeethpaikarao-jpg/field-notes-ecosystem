@@ -1,4 +1,10 @@
 import 'dart:io';
+import 'dart:convert';
+import 'dart:ui' as ui;
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/rendering.dart';
+import 'package:field_notes/google_calendar.dart';
 
 import 'package:field_notes/device_connection.dart';
 import 'package:field_notes/main.dart';
@@ -7,7 +13,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+part 'family_identity_cases.dart';
+
 void main() {
+  group('Family identity', familyIdentityTests);
   TestWidgetsFlutterBinding.ensureInitialized();
   final secure = <String, String>{};
   late Directory dir;
@@ -75,7 +84,7 @@ void main() {
       await t.pumpAndSettle();
       await t.runAsync(() => t.tap(find.text('Connect cloud transcription')));
       await t.pumpAndSettle();
-      expect(find.textContaining('One owner approval'), findsOneWidget);
+      expect(find.textContaining('family-listed Google account'), findsOneWidget);
       expect(find.text('Family code'), findsNothing);
       await t.tap(find.text('Keep audio on phone'));
       await t.pumpAndSettle();
@@ -88,7 +97,7 @@ void main() {
       await t.pumpAndSettle();
       expect(calls, ['request']);
       expect(
-        find.textContaining('Waiting for the family owner'),
+        find.textContaining('Family access is not connected yet'),
         findsOneWidget,
       );
       expect(uploads, 0);
@@ -118,7 +127,8 @@ void main() {
       );
       await t.pumpAndSettle();
       expect(find.text('Unlink this phone'), findsOneWidget);
-      final state = t.state(find.byType(NotesHomePage, skipOffstage: false)) as dynamic;
+      final state =
+          t.state(find.byType(NotesHomePage, skipOffstage: false)) as dynamic;
       await t.runAsync(() async {
         state.didChangeAppLifecycleState(AppLifecycleState.resumed);
         await Future.delayed(const Duration(milliseconds: 100));
