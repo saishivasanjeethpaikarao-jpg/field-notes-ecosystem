@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:field_notes/main.dart';
@@ -134,12 +136,100 @@ void main() {
       (WidgetTester tester) async {
     await tester.pumpWidget(const FieldNotesApp());
     await tester.pump();
+    // Notes home is the landing tab.
     expect(find.text('Field Notes'), findsOneWidget);
-    expect(find.text('Tap to record a field visit'), findsOneWidget);
+    expect(
+      find.text('No notes yet. Record your first field visit.'),
+      findsOneWidget,
+    );
+    // The dock's center button is the record affordance.
+    expect(find.text('RECORD'), findsOneWidget);
+    await tester.tap(find.text('RECORD'));
+    await tester.pumpAndSettle();
+    expect(find.text('Ready'), findsOneWidget);
     expect(find.byIcon(Icons.mic), findsWidgets);
+  });
+
+  testWidgets('speaker-labelled transcript renders as person entries with a real correct-it control',
+      (WidgetTester tester) async {
+    final note = Note(
+        id: 'sp1',
+        createdAt: DateTime(2026, 11, 11, 9, 0),
+        type: 'Field Visit',
+        audioPath: '/tmp/a.wav',
+        durationSec: 60,
+        transcript: 'Person 1: leaf spot on cotton\nPerson 2: revisit Monday',
+        originalTranscript:
+            'Person 1: leaf spot on cotton\nPerson 2: revisit Monday')
+      ..speakersSeparated = true;
+    tester.view.physicalSize = const Size(800, 2400);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    await tester
+        .pumpWidget(MaterialApp(home: NotesHomePage(debugNotes: [note])));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('note-card-sp1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Person 1'), findsOneWidget);
+    expect(find.text('Person 2'), findsOneWidget);
+    expect(find.text('revisit Monday'), findsOneWidget);
+    // Correct it is a real control: it opens the editable transcript.
+    // The Reminder card can push it past the viewport, so scroll to it.
+    await tester.ensureVisible(find.text('Correct it', skipOffstage: false));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Correct it'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField).first, findsOneWidget);
+    await tester.enterText(find.byType(TextField).first,
+        'Person 1: leaf spot on cotton, corrected\nPerson 2: revisit Monday');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Edited - original transcript kept', skipOffstage: false),
+        findsOneWidget);
+  });
+
+  testWidgets('profile set up stores locally and personalizes the greeting',
+      (WidgetTester tester) async {
+    // The greeting is time-of-day aware; pin the clock so the test does
+    // not depend on the wall clock it happens to run at.
+    await withClock(Clock.fixed(DateTime(2026, 11, 13, 9)), () async {
+    final dir = Directory.systemTemp.createTempSync('fn_profile');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('com.llfbandit.record/messages'),
+      (c) async => null,
+    );
+    await tester.pumpWidget(
+      MaterialApp(home: NotesHomePage(debugNotes: [], debugDirectory: dir)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Good morning'), findsOneWidget);
+    await tester.tap(find.text('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Your profile'), findsOneWidget);
+    await tester.tap(find.text('Set up'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+        find.widgetWithText(TextField, 'Name'), 'Amma garu');
+    await tester.tap(find.text('Telugu'));
+    await tester.tap(find.text('English'));
+    await tester.pumpAndSettle();
+    // Real file write: let the async save complete (same pattern the
+    // device-connection flow uses for real IO in tests).
+    await tester.runAsync(() => tester.tap(find.text('Save')));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    expect(find.text('Amma garu'), findsOneWidget);
+    expect(find.text('Prefers Telugu, English'), findsOneWidget);
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    expect(find.text('No notes yet. Record your first field visit.'), findsOneWidget);
+    expect(find.text('Good morning, Amma garu'), findsOneWidget);
+    // Persisted in settings.json on this phone, not anywhere else.
+    final saved = File('${dir.path}/settings.json').readAsStringSync();
+    expect(saved, contains('profileName'));
+    expect(saved, contains('Amma garu'));
+    });
   });
 
   testWidgets('notes search filters the list', (WidgetTester tester) async {
@@ -184,7 +274,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ListTile));
+    await tester.tap(find.byKey(const Key('note-card-d1')));
     await tester.pumpAndSettle();
     // The recording card sits above the dates card; scroll it into view.
     await tester.scrollUntilVisible(
@@ -207,22 +297,22 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(ListTile));
+    await tester.tap(find.byKey(const Key('note-card-u1')));
     await tester.pumpAndSettle();
-    expect(find.text('Review note'), findsOneWidget);
+    expect(find.text('Field visit note'), findsOneWidget);
     await tester.enterText(
         find.byType(TextField).first, 'original words, edited');
     await tester.pumpAndSettle();
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    await tester.tap(find.byIcon(Icons.chevron_left));
     await tester.pumpAndSettle();
     expect(find.text('Discard changes?'), findsOneWidget);
     await tester.tap(find.text('Keep editing'));
     await tester.pumpAndSettle();
-    expect(find.text('Review note'), findsOneWidget);
-    await tester.tap(find.byIcon(Icons.arrow_back));
+    expect(find.text('Field visit note'), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.chevron_left));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Discard'));
     await tester.pumpAndSettle();
-    expect(find.text('Review note'), findsNothing);
+    expect(find.text('Field visit note'), findsNothing);
   });
 }
