@@ -1,5 +1,5 @@
 // Internal fixture tests for the Field Notes Worker. No network, no real
-// Cloudflare bindings: env.AI.run is mocked. Run: node --test test/
+// Cloudflare bindings: env.AI.run is mocked. Run: node --test test/worker.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import worker, {
@@ -9,6 +9,10 @@ import worker, {
   wavDurationSeconds,
   accountSeconds,
   JobCoordinator,
+  verifyGoogleIdToken,
+  resetGoogleKeyCache,
+  getGoogleKeys,
+  normalizeAllowEmail,
 } from '../src/worker.js';
 
 const audio = new Uint8Array(2048).fill(3);
@@ -51,17 +55,26 @@ function makeStorage() {
       for (const [k, v] of Object.entries(obj)) map.set(k, v);
     },
     delete: async (k) => map.delete(k),
+    list: async ({ prefix }) =>
+      new Map([...map].filter(([k]) => k.startsWith(prefix))),
+    _alarm: null,
+    setAlarm: async function (t) {
+      this._alarm = t;
+    },
+    deleteAlarm: async function () {
+      this._alarm = null;
+    },
   };
 }
 
-function makeCoordinatorNamespace(storage) {
+function makeCoordinatorNamespace(storage, env = {}) {
   const store = storage || makeStorage();
   let chain = Promise.resolve();
   const stub = {
     fetch: (url, init) => {
       // serialize: the DO runtime processes one request at a time
       const run = chain.then(() =>
-        new JobCoordinator({ storage: store }, {}).fetch(
+        new JobCoordinator({ storage: store }, env).fetch(
           new Request(url, init)
         )
       );
@@ -78,9 +91,10 @@ function makeCoordinatorNamespace(storage) {
 
 function makeEnv(overrides = {}) {
   const calls = [];
-  return {
+  const env = {
     calls,
     API_TOKENS: 'tok-123, tok-456',
+    LEGACY_ENROLLMENT_ENABLED: 'true', // Explicit legacy compatibility fixture only.
     JOB_COORDINATOR: makeCoordinatorNamespace(),
     AI: {
       run: async (model, input, options) => {
@@ -103,6 +117,8 @@ function makeEnv(overrides = {}) {
     },
     ...overrides,
   };
+  if (!Object.hasOwn(overrides, 'JOB_COORDINATOR')) env.JOB_COORDINATOR = makeCoordinatorNamespace(undefined, env);
+  return env;
 }
 
 test('missing JOB_COORDINATOR binding -> 500, AI never called (no unbounded cost)', async () => {
@@ -653,7 +669,7 @@ test('device approval cannot be called by ordinary APK holder or forged origin',
   assert.equal((await deviceCall(env, '/v1/device/request', {secret:'short'})).status,400);
   assert.equal((await deviceCall(env, '/v1/device/request', null)).status,400);
   assert.equal((await deviceCall(env, '/v1/device/request', [])).status,400);
-  assert.equal((await deviceCall(env, '/v1/device/request', {secret:installSecret, label:'x'.repeat(3000)})).status,400);
+  assert.equal((await deviceCall(env, '/v1/device/request', {secret:installSecret, label:'x'.repeat(7000)})).status,400);
   const page = await worker.fetch(req('/manage', {method:'GET'}), env);
   assert.equal(page.headers.get('cache-control'),'no-store');
   assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
@@ -682,4 +698,373 @@ test('device terminal states survive subsequent requests and revoked credentials
   await deviceCall(env,'/v1/device/request',{secret:'b'.repeat(64)});
   assert.equal((await (await deviceCall(env,'/v1/device/status',{secret:installSecret})).json()).status,'revoked');
   assert.equal((await worker.fetch(req('/v1/transcribe',{token:installSecret}),env)).status,401);
+});
+
+test('expired result records are deleted, not just ignored', async () => {
+  const env = makeEnv();
+  const headers = { 'X-Note-Id': 'note-purge' };
+  const first = await worker.fetch(req('/v1/transcribe', { token: 'tok-123', headers }), env);
+  assert.equal(first.status, 200);
+  const store = env.JOB_COORDINATOR._storage;
+  assert.ok(store._alarm, 'an alarm is set for cleanup');
+  const rec = await store.get('idem:note-purge');
+  assert.ok(rec);
+  await store.put({ 'idem:note-purge': { ...rec, expires: Date.now() - 1000 } });
+  const stub = new JobCoordinator({ storage: store }, {});
+  await stub.alarm();
+  assert.equal(await store.get('idem:note-purge'), null);
+});
+
+test('alarm tracks earliest expiry across completions, never postponed', async () => {
+  const env = makeEnv();
+  const store = env.JOB_COORDINATOR._storage;
+  const coord = () => new JobCoordinator({ storage: store }, {});
+  const complete = (id) => coord().fetch(new Request('https://x/complete', { method: 'POST', body: JSON.stringify({ noteId: id, audioSeconds: 1, payload: { t: id } }) }));
+  await complete('a');
+  const alarmA = store._alarm;
+  assert.ok(alarmA);
+  await new Promise((r) => setTimeout(r, 15));
+  await complete('b');
+  assert.equal(store._alarm, alarmA, 'a later completion must not postpone the earlier alarm');
+});
+
+test('alarm purges only expired, reschedules for the rest, clears when empty', async () => {
+  const env = makeEnv();
+  const store = env.JOB_COORDINATOR._storage;
+  const now = Date.now();
+  await store.put({
+    'idem:old': { payload: 1, expires: now - 5000 },
+    'idem:live': { payload: 2, expires: now + 3600_000 },
+    'req:2026-01-01': 3,
+    'devices-v1': [{ hash: 'h', label: 'p', state: 'approved' }],
+  });
+  const coord = new JobCoordinator({ storage: store }, {});
+  await coord.alarm();
+  assert.equal(await store.get('idem:old'), null);
+  assert.ok(await store.get('idem:live'));
+  assert.ok(await store.get('devices-v1'), 'device records are untouched');
+  assert.equal(store._alarm, now + 3600_000 + 60_000);
+  await store.put({ 'idem:live': { payload: 2, expires: Date.now() - 1 } });
+  await coord.alarm();
+  assert.equal(await store.get('idem:live'), null);
+  assert.equal(store._alarm, null, 'alarm cleared when nothing is pending');
+});
+
+test('purge on begin after an idle period; expired record is not served', async () => {
+  const env = makeEnv();
+  const store = env.JOB_COORDINATOR._storage;
+  await store.put({ 'idem:n1': { payload: { transcript: 'secret' }, expires: Date.now() - 1000 } });
+  const coord = new JobCoordinator({ storage: store }, {});
+  const r = await coord.fetch(new Request('https://x/begin', { method: 'POST', body: JSON.stringify({ noteId: 'n1', audioSeconds: 5 }) }));
+  assert.equal((await r.json()).kind, 'go');
+  assert.equal(await store.get('idem:n1'), null);
+});
+
+test('a failing request does not leave result records or break purging', async () => {
+  const env = makeEnv();
+  const store = env.JOB_COORDINATOR._storage;
+  const coord = new JobCoordinator({ storage: store }, {});
+  await coord.fetch(new Request('https://x/begin', { method: 'POST', body: JSON.stringify({ noteId: 'f1', audioSeconds: 5 }) }));
+  await coord.fetch(new Request('https://x/fail', { method: 'POST', body: JSON.stringify({ noteId: 'f1', audioSeconds: 5 }) }));
+  assert.equal(await store.get('idem:f1'), null);
+  assert.equal(await store.get('inflight:f1'), null);
+});
+
+
+// ---------------------------------------------------------------------------
+// Family Google-identity allowlist. Fixture RSA key, no network: Google's key
+// endpoint is replaced by a stub. Tokens are minted locally.
+// ---------------------------------------------------------------------------
+const WEB = 'web-client.apps.googleusercontent.com';
+const ANDROID = 'android-client.apps.googleusercontent.com';
+const NOW = Date.UTC(2026, 10, 13, 10, 0, 0);
+const b64u = (bytes) => Buffer.from(bytes).toString('base64url');
+const gkeys = await (async () => {
+  const pair = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const other = await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify']);
+  const pub = await crypto.subtle.exportKey('jwk', pair.publicKey);
+  return { pair, other, jwk: { ...pub, kid: 'k1', alg: 'RS256', use: 'sig' } };
+})();
+async function mint(overrides = {}, { kid = 'k1', alg = 'RS256', signer = gkeys.pair.privateKey, nonce, tamper = false } = {}) {
+  const claims = {
+    iss: 'https://accounts.google.com', aud: WEB, azp: ANDROID, sub: '1100000000000000001',
+    email: 'asha@gmail.com', email_verified: true, iat: Math.floor(NOW / 1000) - 30, exp: Math.floor(NOW / 1000) + 3000,
+    nonce, ...overrides,
+  };
+  const head = b64u(Buffer.from(JSON.stringify({ alg, kid, typ: 'JWT' })));
+  let body = b64u(Buffer.from(JSON.stringify(claims)));
+  const sig = b64u(new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', signer, new TextEncoder().encode(head + '.' + body))));
+  if (tamper) body = b64u(Buffer.from(JSON.stringify({ ...claims, email: 'mallory@gmail.com' })));
+  return head + '.' + body + '.' + sig;
+}
+const verifyOpts = (extra = {}) => ({ audiences: [WEB], authorizedParties: [ANDROID], nonce: 'n1', now: NOW, getKeys: async () => [gkeys.jwk], ...extra });
+const rejects = async (token, code, extra) => assert.rejects(() => verifyGoogleIdToken(token, verifyOpts(extra)), { message: code });
+
+test('google id token: valid token is accepted and returns verified identity and issue time', async () => {
+  const id = await verifyGoogleIdToken(await mint({}, { nonce: 'n1' }), verifyOpts());
+  assert.deepEqual(id, { sub: '1100000000000000001', email: 'asha@gmail.com', hd: '', iat: Math.floor(NOW / 1000) - 30 });
+});
+test('google id token: every verification criterion fails closed', async () => {
+  await rejects(await mint({}, { nonce: 'n1', tamper: true }), 'bad-signature');
+  await rejects(await mint({}, { nonce: 'n1', signer: gkeys.other.privateKey }), 'bad-signature');
+  await rejects(await mint({}, { nonce: 'n1', alg: 'none' }), 'bad-algorithm');
+  await rejects(await mint({}, { nonce: 'n1', alg: 'HS256' }), 'bad-algorithm');
+  await rejects(await mint({}, { nonce: 'n1', kid: 'other' }), 'unknown-key');
+  await rejects(await mint({ iss: 'https://evil.example' }, { nonce: 'n1' }), 'bad-issuer');
+  await rejects(await mint({ aud: 'someone-elses-app' }, { nonce: 'n1' }), 'bad-audience');
+  await rejects(await mint({ aud: [WEB] }, { nonce: 'n1' }), 'bad-audience');
+  await rejects(await mint({ azp: 'unlisted-client' }, { nonce: 'n1' }), 'bad-party');
+  await rejects(await mint({ exp: Math.floor(NOW / 1000) - 1 }, { nonce: 'n1' }), 'expired');
+  await rejects(await mint({ iat: Math.floor(NOW / 1000) + 600 }, { nonce: 'n1' }), 'bad-issue-time');
+  await rejects(await mint({ iat: Math.floor(NOW / 1000) - 7200, exp: Math.floor(NOW / 1000) + 600 }, { nonce: 'n1' }), 'bad-issue-time');
+  await rejects(await mint({}, { nonce: 'different' }), 'bad-nonce');
+  await rejects(await mint({}, {}), 'bad-nonce');
+  await rejects(await mint({ email_verified: false }, { nonce: 'n1' }), 'email-unverified');
+  await rejects(await mint({ email: undefined }, { nonce: 'n1' }), 'email-unverified');
+  await rejects(await mint({ sub: '' }, { nonce: 'n1' }), 'bad-subject');
+  await rejects(await mint({ email: 'x@example.org' }, { nonce: 'n1' }), 'not-authoritative');
+  await rejects('not.a.jwt!', 'malformed');
+  await rejects('a'.repeat(5000), 'malformed');
+  await rejects(await mint({}, { nonce: 'n1' }), 'nonce-required', { nonce: '' });
+  await rejects(await mint({}, { nonce: 'n1' }), 'not-configured', { audiences: [] });
+  await assert.rejects(async () => verifyGoogleIdToken(await mint({}, { nonce: 'n1' }), verifyOpts({ getKeys: async () => { throw new Error('keys-unavailable'); } })), { message: 'keys-unavailable' });
+});
+test('google id token: workspace address needs hd, key rotation refetches once, errors never echo the token', async () => {
+  const ok = await verifyGoogleIdToken(await mint({ email: 'a@farm.example', hd: 'farm.example' }, { nonce: 'n1' }), verifyOpts());
+  assert.equal(ok.email, 'a@farm.example');
+  let fetches = 0;
+  const rotated = await verifyGoogleIdToken(await mint({}, { nonce: 'n1' }), verifyOpts({ getKeys: async (force) => { fetches++; return force ? [gkeys.jwk] : [{ ...gkeys.jwk, kid: 'old' }]; } }));
+  assert.equal(rotated.sub, '1100000000000000001');
+  assert.equal(fetches, 2);
+  const token = await mint({ aud: 'x' }, { nonce: 'n1' });
+  try { await verifyGoogleIdToken(token, verifyOpts()); } catch (e) { assert.equal(e.message.includes(token), false); assert.equal(e.message.includes('asha'), false); }
+});
+
+function familyEnv() {
+  const env = makeEnv({ ADMIN_TOKEN: 'fixture-admin', LEGACY_ENROLLMENT_ENABLED: 'false', GOOGLE_AUDIENCES: WEB, GOOGLE_AUTHORIZED_PARTIES: ANDROID });
+  env.JOB_COORDINATOR = makeCoordinatorNamespace(undefined, env);
+  return env;
+}
+async function withGoogleKeys(fn, { fail = false } = {}) {
+  const realFetch = globalThis.fetch;
+  const realNow = Date.now;
+  Date.now = () => NOW;
+  resetGoogleKeyCache();
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith('https://www.googleapis.com/oauth2/v3/certs')) {
+      if (fail) return new Response('down', { status: 503 });
+      return new Response(JSON.stringify({ keys: [gkeys.jwk] }), { status: 200, headers: { 'Cache-Control': 'public, max-age=3600' } });
+    }
+    return realFetch(url);
+  };
+  try { return await fn(); } finally { globalThis.fetch = realFetch; Date.now = realNow; resetGoogleKeyCache(); }
+}
+const secretA = 'a'.repeat(64);
+const secretB = 'b'.repeat(64);
+const hashOf = async (secret) => Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('Bearer ' + secret))).toString('hex');
+async function request(env, secret, idToken) {
+  const body = { secret, label: 'Phone' };
+  if (idToken !== undefined) body.idToken = idToken;
+  return (await deviceCall(env, '/v1/device/request', body)).json();
+}
+const allow = async (env, action, email) => (await deviceCall(env, '/v1/admin/allow', { action, email }, true)).json();
+const canTranscribe = async (env, secret) => (await worker.fetch(req('/v1/transcribe', { token: secret }), env)).status !== 401;
+
+test('family allowlist: empty list approves nobody, even with a valid Google token', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    const tok = await mint({}, { nonce: await hashOf(secretA) });
+    const r = await request(env, secretA, tok);
+    assert.equal(r.status, 'pending');
+    assert.equal(r.reason, 'not-on-family-list');
+    assert.equal(await canTranscribe(env, secretA), false);
+    assert.deepEqual((await allow(env, 'list')).members, []);
+  });
+});
+test('family allowlist: approved only for a listed, verified identity bound to this install; legacy path stays pending', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    assert.equal((await allow(env, 'add', ' Asha@Gmail.com ')).status, 'added');
+    assert.equal((await allow(env, 'add', 'asha@gmail.com')).status, 'exists');
+    const tok = await mint({}, { nonce: await hashOf(secretA) });
+    assert.equal((await request(env, secretA, tok)).status, 'approved');
+    assert.equal(await canTranscribe(env, secretA), true);
+    // A token minted for phone A cannot enroll phone B (nonce is A's hash).
+    const stolen = await request(env, secretB, tok);
+    assert.equal(stolen.status, 'pending');
+    assert.equal(stolen.reason, 'identity-invalid');
+    assert.equal(await canTranscribe(env, secretB), false);
+    // A request without any token is the legacy path: pending, owner decides.
+    assert.equal((await request(env, secretB)).status, 'pending');
+    assert.equal(await canTranscribe(env, secretB), false);
+    // Not stored: token, secret, email in the device list.
+    const list = JSON.stringify(await (await deviceCall(env, '/v1/admin/devices', {}, true)).json());
+    assert.equal(list.includes('asha@'), false);
+    const state = JSON.stringify([...env.JOB_COORDINATOR._storage._map]);
+    assert.equal(state.includes(tok), false);
+    assert.equal(state.includes(secretA), false);
+  });
+});
+test('family allowlist: removing a member revokes issued access at once; re-adding needs a fresh sign-in', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    await allow(env, 'add', 'asha@gmail.com');
+    const tok = await mint({}, { nonce: await hashOf(secretA) });
+    assert.equal((await request(env, secretA, tok)).status, 'approved');
+    const removed = await allow(env, 'remove', 'asha@gmail.com');
+    assert.deepEqual(removed, { status: 'removed', revoked: 1 });
+    assert.equal(await canTranscribe(env, secretA), false);
+    assert.equal((await (await deviceCall(env, '/v1/device/status', { secret: secretA })).json()).status, 'revoked');
+    // Same token, member no longer listed: stays revoked.
+    assert.equal((await request(env, secretA, tok)).status, 'revoked');
+    assert.equal(await canTranscribe(env, secretA), false);
+    await allow(env, 'add', 'asha@gmail.com');
+    assert.equal(await canTranscribe(env, secretA), false);
+    assert.equal((await request(env, secretA, tok)).status, 'revoked');
+    const fresh = await mint({ iat: Math.floor(NOW / 1000) + 1 }, { nonce: await hashOf(secretA) });
+    assert.equal((await request(env, secretA, fresh)).status, 'approved');
+    assert.equal(await canTranscribe(env, secretA), true);
+  });
+});
+test('family allowlist: access also fails closed if the list entry vanishes without a revoke', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    await allow(env, 'add', 'asha@gmail.com');
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }))).status, 'approved');
+    env.JOB_COORDINATOR._storage._map.set('allow-v1', []);
+    assert.equal(await canTranscribe(env, secretA), false);
+  });
+});
+test('family allowlist: sub is the identity, email is only the way the owner names a member', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    await allow(env, 'add', 'asha@gmail.com');
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }))).status, 'approved');
+    // Someone else who later gets the same address (different sub) is refused.
+    const impostor = await request(env, secretB, await mint({ sub: '2200000000000000002' }, { nonce: await hashOf(secretB) }));
+    assert.equal(impostor.status, 'pending');
+    assert.equal(impostor.reason, 'not-on-family-list');
+    // The same person after an email rename still matches by sub.
+    const secretC = 'c'.repeat(64);
+    const renamed = await request(env, secretC, await mint({ email: 'asha.new@gmail.com' }, { nonce: await hashOf(secretC) }));
+    assert.equal(renamed.status, 'approved');
+    // Removal by the name the owner used revokes both phones of that sub.
+    assert.deepEqual(await allow(env, 'remove', 'asha@gmail.com'), { status: 'removed', revoked: 2 });
+    assert.equal(await canTranscribe(env, secretA) || await canTranscribe(env, secretC), false);
+  });
+});
+test('family allowlist: owner revoke and reject are never overridden by identity; approved limit still applies', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    await allow(env, 'add', 'asha@gmail.com');
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }))).status, 'approved');
+    for (const ch of 'cdef') {
+      const s = ch.repeat(64);
+      assert.equal((await request(env, s, await mint({}, { nonce: await hashOf(s) }))).status, 'approved');
+    }
+    const sixth = '1'.repeat(64);
+    assert.equal((await request(env, sixth, await mint({}, { nonce: await hashOf(sixth) }))).status, 'capacity');
+    assert.equal(await canTranscribe(env, sixth), false);
+    await deviceCall(env, '/v1/admin/device', { id: await hashOf(secretA), action: 'revoke' }, true);
+    assert.equal(await canTranscribe(env, secretA), false);
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }))).status, 'revoked');
+    assert.equal(await canTranscribe(env, secretA), false);
+  });
+});
+test('family allowlist: a pending legacy request can be approved by identity only through a bound, listed token', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    assert.equal((await request(env, secretA)).status, 'pending');
+    await allow(env, 'add', 'asha@gmail.com');
+    assert.equal(await canTranscribe(env, secretA), false);
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretB) }))).status, 'pending');
+    assert.equal((await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }))).status, 'approved');
+  });
+});
+test('family allowlist: Google key outage fails closed and never approves', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv();
+    await allow(env, 'add', 'asha@gmail.com');
+    const r = await request(env, secretA, await mint({}, { nonce: await hashOf(secretA) }));
+    assert.equal(r.status, 'pending');
+    assert.equal(r.reason, 'identity-unavailable');
+    assert.equal(await canTranscribe(env, secretA), false);
+  }, { fail: true });
+});
+test('allowlist admin route: admin only, validated, bounded, no subs in listing', async () => {
+  const env = familyEnv();
+  assert.equal((await deviceCall(env, '/v1/admin/allow', { action: 'list' })).status, 404);
+  assert.equal((await deviceCall(env, '/v1/admin/allow', { action: 'add', email: 'not-an-email' }, true)).status, 400);
+  assert.equal((await deviceCall(env, '/v1/admin/allow', { action: 'drop', email: 'a@gmail.com' }, true)).status, 400);
+  assert.equal(normalizeAllowEmail('  A@Gmail.com '), 'a@gmail.com');
+  assert.equal(normalizeAllowEmail('a b@gmail.com'), '');
+  for (let i = 0; i < 20; i++) assert.equal((await allow(env, 'add', `m${i}@gmail.com`)).status, 'added');
+  assert.equal((await allow(env, 'add', 'extra@gmail.com')).status, 'capacity');
+  const list = await allow(env, 'list');
+  assert.equal(list.members.length, 20);
+  assert.equal(Object.keys(list.members[0]).includes('sub'), false);
+  assert.equal((await allow(env, 'remove', 'nobody@gmail.com')).status, 'not-found');
+});
+
+test('family-only mode blocks legacy manual approval, new codes and existing code redemption', async () => {
+  const env = familyEnv();
+  await request(env, secretA);
+  const approval = await deviceCall(env, '/v1/admin/device', {id: await hashOf(secretA), action:'approve'}, true);
+  assert.equal((await approval.json()).status, 'family-sign-in-required');
+  assert.equal(await canTranscribe(env, secretA), false);
+  assert.equal((await worker.fetch(jsonReq('/v1/admin/enroll-code', {}, {token:'fixture-admin'}), env)).status,403);
+  assert.equal((await worker.fetch(jsonReq('/v1/enroll', {code:'ABCD-EFGH-JKMN'}), env)).status,403);
+});
+test('account switch to unlisted identity revokes the previous identity credential', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv(); await allow(env, 'add', 'asha@gmail.com');
+    assert.equal((await request(env, secretA, await mint({}, {nonce:await hashOf(secretA)}))).status,'approved');
+    const other = await mint({sub:'2200000000000000002',email:'other@gmail.com'}, {nonce:await hashOf(secretA)});
+    assert.equal((await request(env, secretA, other)).status,'pending');
+    assert.equal(await canTranscribe(env, secretA),false);
+  });
+});
+test('disconnect revokes bearer; cached identity token cannot reconnect after logout', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv(); await allow(env, 'add', 'asha@gmail.com');
+    const old = await mint({}, {nonce:await hashOf(secretA)});
+    await request(env, secretA, old);
+    const r = await deviceCall(env,'/v1/device/disconnect',{secret:secretA});
+    assert.equal((await r.json()).status,'revoked');
+    assert.equal(await canTranscribe(env, secretA),false);
+    assert.equal((await request(env, secretA, old)).status,'revoked');
+    const fresh = await mint({iat:Math.floor(NOW/1000)+1}, {nonce:await hashOf(secretA)});
+    assert.equal((await request(env, secretA, fresh)).status,'approved');
+  });
+});
+test('invalid explicit identity cannot preserve already-approved account access', async () => {
+  await withGoogleKeys(async () => {
+    const env = familyEnv(); await allow(env,'add','asha@gmail.com');
+    await request(env,secretA,await mint({}, {nonce:await hashOf(secretA)}));
+    assert.equal((await request(env,secretA,'malformed')).status,'pending');
+    assert.equal(await canTranscribe(env,secretA),false);
+  });
+});
+
+test('Google key cache honors max-age, refreshes expiry, bounds forced rotation and fails closed', async () => {
+  resetGoogleKeyCache(); let calls=0;
+  const fetchImpl=async()=>{calls++;return new Response(JSON.stringify({keys:[gkeys.jwk]}),{headers:{'Cache-Control':'max-age=120'}});};
+  await getGoogleKeys({fetchImpl,now:NOW});
+  await getGoogleKeys({fetchImpl,now:NOW+119000}); assert.equal(calls,1);
+  await getGoogleKeys({fetchImpl,now:NOW+121000}); assert.equal(calls,2);
+  await getGoogleKeys({fetchImpl,now:NOW+122000,force:true}); assert.equal(calls,2);
+  await getGoogleKeys({fetchImpl,now:NOW+182000,force:true}); assert.equal(calls,3);
+  await assert.rejects(()=>getGoogleKeys({fetchImpl:async()=>new Response('down',{status:503}),now:NOW+400000}),{message:'keys-unavailable'});
+  resetGoogleKeyCache();
+  const zero=async()=>{calls++;return new Response(JSON.stringify({keys:[gkeys.jwk]}),{headers:{'Cache-Control':'max-age=0'}});};
+  await getGoogleKeys({fetchImpl:zero,now:NOW}); await getGoogleKeys({fetchImpl:zero,now:NOW+1}); assert.equal(calls,5);
+  resetGoogleKeyCache();
+});
+
+test('missing identity audience configuration never enables legacy enrollment by default', async () => {
+  const env=familyEnv(); delete env.GOOGLE_AUDIENCES; delete env.LEGACY_ENROLLMENT_ENABLED;
+  await request(env,secretA);
+  const r=await deviceCall(env,'/v1/admin/device',{id:await hashOf(secretA),action:'approve'},true);
+  assert.equal((await r.json()).status,'family-sign-in-required');
+  assert.equal(await canTranscribe(env,secretA),false);
 });
