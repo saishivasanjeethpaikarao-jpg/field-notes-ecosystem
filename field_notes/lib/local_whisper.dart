@@ -9,8 +9,8 @@ import 'whisper_models.dart';
 /// more are supported by whisper's multilingual models).
 class LocalWhisperProvider implements TranscriptionProvider {
   LocalWhisperProvider({WhisperModelManager? manager, WhisperModel? model})
-      : manager = manager ?? WhisperModelManager(),
-        model = model ?? whisperTiny;
+    : manager = manager ?? WhisperModelManager(),
+      model = model ?? whisperTiny;
 
   final WhisperModelManager manager;
   final WhisperModel model;
@@ -41,8 +41,7 @@ class LocalWhisperProvider implements TranscriptionProvider {
       return TranscriptResult(
         status: TranscriptionStatus.failed,
         providerId: id,
-        error:
-            'Only WAV recordings can be transcribed on-device. New recordings use WAV; older m4a notes can be shared out instead.',
+        error: 'Only WAV recordings can be transcribed on-device. New recordings use WAV; older m4a notes can be shared out instead.',
       );
     }
     sherpa.OfflineRecognizer? recognizer;
