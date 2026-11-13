@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'fn_theme.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import 'audio_player_card.dart';
@@ -77,6 +78,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
   late final TextEditingController _transcriptCtrl;
   late final TextEditingController _detailsCtrl;
   bool _busy = false;
+  bool _calendarBusy = false;
   bool _allowClose = false;
   late String _loadedTranscript;
   late String _loadedDetails;
@@ -226,14 +228,18 @@ class _ReviewScreenState extends State<ReviewScreen> {
               onTap: () => Navigator.of(ctx).pop('hour'),
             ),
             ListTile(
-              leading:
-                  const Icon(Icons.wb_sunny_outlined, color: FnColors.primary),
+              leading: const Icon(
+                Icons.wb_sunny_outlined,
+                color: FnColors.primary,
+              ),
               title: const Text('Tomorrow, 9:00 AM'),
               onTap: () => Navigator.of(ctx).pop('tomorrow'),
             ),
             ListTile(
-              leading:
-                  const Icon(Icons.event_outlined, color: FnColors.primary),
+              leading: const Icon(
+                Icons.event_outlined,
+                color: FnColors.primary,
+              ),
               title: const Text('Pick date & time'),
               onTap: () => Navigator.of(ctx).pop('pick'),
             ),
@@ -258,7 +264,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
       );
       if (date == null || !mounted) return;
       final time = await showTimePicker(
-          context: context, initialTime: TimeOfDay.fromDateTime(now));
+        context: context,
+        initialTime: TimeOfDay.fromDateTime(now),
+      );
       if (time == null || !mounted) return;
       when = DateTime(date.year, date.month, date.day, time.hour, time.minute);
       if (!when.isAfter(now)) {
@@ -277,9 +285,16 @@ class _ReviewScreenState extends State<ReviewScreen> {
   }
 
   Future<void> _reviewInCalendar() async {
-    final ok = await widget.onAddToCalendar!.call();
-    if (!mounted || ok) return;
-    _snack('No calendar app answered. The note is unchanged.');
+    if (_calendarBusy) return;
+    setState(() => _calendarBusy = true);
+    try {
+      if (!await _persistEdits() || !mounted) return;
+      final ok = await widget.onAddToCalendar!.call();
+      if (!mounted || ok) return;
+      _snack('No calendar app answered. The note is unchanged.');
+    } finally {
+      if (mounted) setState(() => _calendarBusy = false);
+    }
   }
 
   Future<void> _clearReminder() async {
@@ -369,8 +384,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     final meta = [
       DateFormat('EEEE, d MMMM').format(n.createdAt),
       DateFormat('h:mm a').format(n.createdAt),
-      if (hasDuration)
-        '${n.durationSec ~/ 60} min ${n.durationSec % 60} sec',
+      if (hasDuration) '${n.durationSec ~/ 60} min ${n.durationSec % 60} sec',
     ].join(' - ');
     return PopScope(
       canPop: _allowClose || !_dirty,
@@ -538,9 +552,8 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         Align(
                           alignment: Alignment.centerLeft,
                           child: TextButton.icon(
-                            onPressed: () => setState(
-                              () => _editingTranscript = true,
-                            ),
+                            onPressed: () =>
+                                setState(() => _editingTranscript = true),
                             icon: const Icon(Icons.edit_outlined, size: 18),
                             label: const Text('Correct it'),
                             style: TextButton.styleFrom(
@@ -586,9 +599,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                                 _showOriginal
                                     ? 'Hide original'
                                     : 'View original',
-                                style: const TextStyle(
-                                  color: FnColors.primary,
-                                ),
+                                style: const TextStyle(color: FnColors.primary),
                               ),
                             ),
                           ],
@@ -602,8 +613,10 @@ class _ReviewScreenState extends State<ReviewScreen> {
                               color: FnColors.chipBg,
                               borderRadius: BorderRadius.circular(12),
                             ),
-                            child: Text(n.originalTranscript,
-                                style: FnText.caption),
+                            child: Text(
+                              n.originalTranscript,
+                              style: FnText.caption,
+                            ),
                           ),
                       ],
                     ],
@@ -619,8 +632,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 maxLines: null,
                 style: FnText.body,
                 decoration: InputDecoration(
-                  hintText:
-                      'Add details the recording missed - names, quantities, rates...',
+                  hintText: 'Add details the recording missed - names, quantities, rates...',
                   hintStyle: const TextStyle(color: FnColors.faint),
                   filled: true,
                   fillColor: FnColors.chipBg,
@@ -710,23 +722,30 @@ class _ReviewScreenState extends State<ReviewScreen> {
                           padding: EdgeInsets.symmetric(vertical: 6),
                           child: Row(
                             children: [
-                              Icon(Icons.notifications_outlined,
-                                  color: FnColors.primary, size: 20),
+                              Icon(
+                                Icons.notifications_outlined,
+                                color: FnColors.primary,
+                                size: 20,
+                              ),
                               SizedBox(width: 10),
                               Expanded(
-                                child: Text('Remind me about this note',
-                                    style: FnText.body),
+                                child: Text(
+                                  'Remind me about this note',
+                                  style: FnText.body,
+                                ),
                               ),
-                              Icon(Icons.chevron_right,
-                                  color: FnColors.muted),
+                              Icon(Icons.chevron_right, color: FnColors.muted),
                             ],
                           ),
                         ),
                       )
                     : Row(
                         children: [
-                          const Icon(Icons.notifications_active_outlined,
-                              color: FnColors.primary, size: 20),
+                          const Icon(
+                            Icons.notifications_active_outlined,
+                            color: FnColors.primary,
+                            size: 20,
+                          ),
                           const SizedBox(width: 10),
                           Expanded(
                             child: Text(
@@ -738,7 +757,11 @@ class _ReviewScreenState extends State<ReviewScreen> {
                           ),
                           TextButton(
                             onPressed: _clearReminder,
-                            child: Text(n.reminderAt!.isAfter(DateTime.now()) ? 'Cancel' : 'Dismiss'),
+                            child: Text(
+                              n.reminderAt!.isAfter(DateTime.now())
+                                  ? 'Cancel'
+                                  : 'Dismiss',
+                            ),
                           ),
                         ],
                       ),
@@ -758,7 +781,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     ),
                     padding: const EdgeInsets.symmetric(vertical: 14),
                   ),
-                  onPressed: _reviewInCalendar,
+                  onPressed: _calendarBusy ? null : _reviewInCalendar,
                   icon: const Icon(Icons.event_outlined),
                   label: const Text('Log this visit in Calendar'),
                 ),
@@ -828,8 +851,6 @@ class _ReviewScreenState extends State<ReviewScreen> {
       ),
     );
   }
-
-
 }
 
 class _SectionCard extends StatelessWidget {
