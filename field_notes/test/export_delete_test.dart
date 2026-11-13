@@ -144,15 +144,19 @@ void main() {
       await tester.tap(find.text('Notes'));
       await tester.pumpAndSettle();
       await tester.runAsync(
-        () => tester.tap(find.byTooltip('Delete note').first),
+        () => tester.tap(find.byTooltip('Note actions').first),
       );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('Delete note')));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Keep note'));
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Delete note'), findsNWidgets(2));
+      expect(find.byTooltip('Note actions'), findsNWidgets(2));
       await tester.runAsync(
-        () => tester.tap(find.byTooltip('Delete note').first),
+        () => tester.tap(find.byTooltip('Note actions').first),
       );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('Delete note')));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Delete note'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -160,7 +164,7 @@ void main() {
         () => Future.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Delete note'), findsOneWidget);
+      expect(find.byTooltip('Note actions'), findsOneWidget);
       expect(File(note.audioPath).existsSync(), true);
       final deleted = await tester.runAsync(
         () => NoteStore(dir: dir, fileName: 'trash.json').load(),
@@ -172,7 +176,7 @@ void main() {
         () => Future.delayed(const Duration(milliseconds: 100)),
       );
       await tester.pumpAndSettle();
-      expect(find.byTooltip('Delete note'), findsNWidgets(2));
+      expect(find.byTooltip('Note actions'), findsNWidgets(2));
       expect(File(note.audioPath).existsSync(), true);
       tester
           .state<ScaffoldMessengerState>(find.byType(ScaffoldMessenger))
@@ -210,7 +214,9 @@ void main() {
       });
       await tester.tap(find.text('Notes'));
       await tester.pump();
-      await tester.runAsync(() => tester.tap(find.byTooltip('Delete note')));
+      await tester.runAsync(() => tester.tap(find.byTooltip('Note actions')));
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => tester.tap(find.text('Delete note')));
       await tester.pump(const Duration(milliseconds: 500));
       await tester.tap(find.widgetWithText(FilledButton, 'Delete note'));
       await tester.pump(const Duration(milliseconds: 400));
@@ -253,7 +259,9 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Notes'));
       await t.pumpAndSettle();
-      await t.runAsync(() => t.tap(find.byTooltip('Delete note')));
+      await t.runAsync(() => t.tap(find.byTooltip('Note actions')));
+      await t.pumpAndSettle();
+      await t.runAsync(() => t.tap(find.text('Delete note')));
       await t.pumpAndSettle();
       await t.tap(find.widgetWithText(FilledButton, 'Delete note'));
       await t.pump(const Duration(milliseconds: 400));
