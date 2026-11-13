@@ -19,6 +19,7 @@ import 'notifications.dart';
 import 'pages/notes_page.dart';
 import 'pages/record_page.dart';
 import 'pages/settings_page.dart';
+
 import 'package:android_intent_plus/android_intent.dart';
 
 import 'google_calendar.dart';
@@ -687,14 +688,20 @@ class _NotesHomePageState extends State<NotesHomePage>
         // silently: the note keeps its time, the review screen shows it as
         // overdue, and one notification says it was missed.
         await _notifications.notifyMissedReminder(
-            _reminderNotificationId(n), _reminderTitle(n), at);
+          _reminderNotificationId(n),
+          _reminderTitle(n),
+          at,
+        );
         continue;
       }
       final title = n.summary.isNotEmpty
           ? n.summary
           : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
       await _notifications.scheduleNoteReminder(
-          _reminderNotificationId(n), title, at);
+        _reminderNotificationId(n),
+        title,
+        at,
+      );
     }
   }
 
@@ -746,9 +753,11 @@ class _NotesHomePageState extends State<NotesHomePage>
     final result = await _googleCalendar.connect();
     if (!mounted) return;
     setState(() {});
-    _snack(result.succeeded
-        ? 'Connected as ${result.connectedEmail}.'
-        : result.error!);
+    _snack(
+      result.succeeded
+          ? 'Connected as ${result.connectedEmail}.'
+          : result.error!,
+    );
   }
 
   Future<void> _disconnectGoogleCalendar() async {
@@ -787,7 +796,10 @@ class _NotesHomePageState extends State<NotesHomePage>
         ? n.summary
         : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
     final ok = await _notifications.scheduleNoteReminder(
-        _reminderNotificationId(n), title, when);
+      _reminderNotificationId(n),
+      title,
+      when,
+    );
     if (!ok) return false;
     n.reminderAt = when;
     try {
@@ -1378,46 +1390,12 @@ class _NotesHomePageState extends State<NotesHomePage>
 
   Future<void> _connectDevice() async {
     if (_connectionBusy) return;
-    final label = TextEditingController(text: 'Family phone');
-    final agreed = await showDialog<bool>(
+    final result = await showDialog<String>(
       context: context,
-      builder: (dialog) => AlertDialog(
-        title: const Text('Connect cloud transcription?'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text(
-                'Your recordings are sent to the private family service when you ask to transcribe, and that service may pass them to an external AI speech provider. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: label,
-                maxLength: 60,
-                decoration: const InputDecoration(
-                  labelText: 'Phone name for owner approval',
-                  hintText: 'e.g. Dad field phone',
-                ),
-              ),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialog, false),
-            child: const Text('Keep audio on phone'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialog, true),
-            child: const Text('Agree and request access'),
-          ),
-        ],
-      ),
+      builder: (_) => const _ConnectDeviceDialog(),
     );
-    final name = label.text.trim();
-    label.dispose();
-    if (agreed != true) return;
+    if (result == null || !mounted) return;
+    final name = result.trim();
     _cloudConsent = true;
     _managedConnection = true;
     try {
@@ -1544,7 +1522,6 @@ class _NotesHomePageState extends State<NotesHomePage>
   // Notes home is the landing tab; the big center button opens Record.
   late int _tab = widget.debugInitialTab ?? 1;
 
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1604,8 +1581,8 @@ class _NotesHomePageState extends State<NotesHomePage>
         onSelect: (i) => setState(() => _tab = i),
         recording: _recording,
         busy:
-              _recordingGuard.phase == RecordPhase.starting ||
-              _recordingGuard.phase == RecordPhase.stopping,
+            _recordingGuard.phase == RecordPhase.starting ||
+            _recordingGuard.phase == RecordPhase.stopping,
         onRecordToggle: _onRecordPressed,
       ),
     );
@@ -1637,10 +1614,12 @@ class _HomeNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final onRecordTab = tab == 0;
     final barColor = onRecordTab ? const Color(0xFF1E3D28) : Colors.white;
-    final selectedColor =
-        onRecordTab ? const Color(0xFFA5D6A7) : const Color(0xFF1B5E20);
-    final unselectedColor =
-        onRecordTab ? const Color(0xFF6E8776) : const Color(0xFF9A9480);
+    final selectedColor = onRecordTab
+        ? const Color(0xFFA5D6A7)
+        : const Color(0xFF1B5E20);
+    final unselectedColor = onRecordTab
+        ? const Color(0xFF6E8776)
+        : const Color(0xFF9A9480);
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -1715,10 +1694,11 @@ class _HomeNavBar extends StatelessWidget {
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: (recording
-                                  ? const Color(0xFFD32F2F)
-                                  : const Color(0xFF1B5E20))
-                              .withValues(alpha: 0.4),
+                          color:
+                              (recording
+                                      ? const Color(0xFFD32F2F)
+                                      : const Color(0xFF1B5E20))
+                                  .withValues(alpha: 0.4),
                           blurRadius: 20,
                           offset: const Offset(0, 8),
                         ),
@@ -1808,6 +1788,65 @@ class _NavItem extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Consent dialog for requesting cloud access. It owns its text controller
+/// so the controller lives exactly as long as the dialog's widgets, including
+/// the closing animation. Pops with the phone label, or null when declined.
+class _ConnectDeviceDialog extends StatefulWidget {
+  const _ConnectDeviceDialog();
+
+  @override
+  State<_ConnectDeviceDialog> createState() => _ConnectDeviceDialogState();
+}
+
+class _ConnectDeviceDialogState extends State<_ConnectDeviceDialog> {
+  final TextEditingController _label = TextEditingController(
+    text: 'Family phone',
+  );
+
+  @override
+  void dispose() {
+    _label.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Connect cloud transcription?'),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Your recordings are sent to the private family service when you ask to transcribe, and that service may pass them to an external AI speech provider. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _label,
+              maxLength: 60,
+              decoration: const InputDecoration(
+                labelText: 'Phone name for owner approval',
+                hintText: 'e.g. Dad field phone',
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Keep audio on phone'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _label.text),
+          child: const Text('Agree and request access'),
+        ),
+      ],
     );
   }
 }
