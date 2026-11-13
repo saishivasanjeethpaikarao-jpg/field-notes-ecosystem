@@ -30,3 +30,11 @@ new_sqlite_classes = ["JobCoordinator"]
 
 # Secrets set with `wrangler secret put` (never in this file):
 #   API_TOKENS       - comma-separated per-user bearer tokens
+
+# Public Google OAuth client identifiers (not secrets). The ID token audience
+# must be the Web client ID; the Android client ID may appear as authorized
+# party (azp).
+[vars]
+LEGACY_ENROLLMENT_ENABLED = "false"
+GOOGLE_AUDIENCES = "177490111819-bv2une07f96f2uqshi58a3amhhs415oe.apps.googleusercontent.com,177490111819-cuvcm1cpr0thj4k1dcjiqh8dn4njid7u.apps.googleusercontent.com"
+GOOGLE_AUTHORIZED_PARTIES = "177490111819-s1vqh07on5b2ifh5vro67rr7u1m2o0vo.apps.googleusercontent.com"
