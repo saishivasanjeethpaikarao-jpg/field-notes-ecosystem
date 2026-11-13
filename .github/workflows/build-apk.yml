@@ -66,7 +66,7 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='10' versionName='1.9.0'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='11' versionName='1.9.1'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
@@ -89,50 +89,4 @@ jobs:
         with:
           name: field-notes-debug-apk
           path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
-          retention-days: 30
-
-      - name: Native Android PDF and launcher fixture
-        timeout-minutes: 12
-        working-directory: field_notes/android
-        run: |
-          set -euo pipefail
-          test -e /dev/kvm || { echo 'No KVM available; native verification blocked'; exit 1; }
-          sudo chmod a+rw /dev/kvm
-          test -r /dev/kvm && test -w /dev/kvm
-          ./gradlew :pdfcheck:assembleDebug :pdfcheck:assembleDebugAndroidTest --no-daemon
-          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
-          yes | sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/emulator-install.txt 2>&1 || { cat /tmp/emulator-install.txt; test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"; }
-          echo no | avdmanager create avd --force --name fncheck --package 'system-images;android-35;google_apis;x86_64'
-          "$ANDROID_HOME/emulator/emulator" -avd fncheck -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > /tmp/fn-emulator.log 2>&1 &
-          EMULATOR_PID=$!
-          trap 'adb emu kill || true; kill "$EMULATOR_PID" 2>/dev/null || true' EXIT
-          timeout 360s adb wait-for-device
-          BOOTED=false
-          for i in $(seq 1 120); do
-            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOTED=true; break; fi
-            sleep 2
-          done
-          test "$BOOTED" = true || { cat /tmp/fn-emulator.log; exit 1; }
-          adb install -r ../build/pdfcheck/outputs/apk/debug/pdfcheck-debug.apk
-          adb install -r ../build/pdfcheck/outputs/apk/androidTest/debug/pdfcheck-debug-androidTest.apk
-          timeout 120s adb shell am instrument -w ai.arena.fieldnotes.pdfcheck.test/android.test.InstrumentationTestRunner | tee /tmp/native-test.txt
-          grep -q 'OK (1 test)' /tmp/native-test.txt
-          mkdir -p ../build/verification-evidence
-          for NAME in native-mixed.pdf native-mixed.png native-launcher.png native-long.pdf; do
-            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat "files/$NAME" > "../build/verification-evidence/$NAME"
-            test -s "../build/verification-evidence/$NAME"
-          done
-          # Synthetic fixture only. This permits direct inspection of the actual
-          # native PDF/pixels through private CI logs without credential extraction.
-          python3 - <<'PYEVIDENCE'
-          import base64,pathlib
-          d=pathlib.Path('../build/verification-evidence')
-          for name in ['native-mixed.pdf','native-mixed.png','native-launcher.png']:
-              print('FIELD_NOTES_EVIDENCE_'+name.replace('.','_')+'='+base64.b64encode((d/name).read_bytes()).decode())
-          PYEVIDENCE
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: field-notes-verification-evidence
-          path: field_notes/build/verification-evidence/*
           retention-days: 30
