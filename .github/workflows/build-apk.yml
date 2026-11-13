@@ -56,7 +56,7 @@ jobs:
       - name: Build debug APK
         timeout-minutes: 15
         working-directory: field_notes
-        run: flutter build apk --debug
+        run: flutter build apk --debug --dart-define=FIELD_NOTES_GOOGLE_SERVER_CLIENT_ID=177490111819-bv2une07f96f2uqshi58a3amhhs415oe.apps.googleusercontent.com
 
       - name: Verify APK identity and signing
         shell: bash
