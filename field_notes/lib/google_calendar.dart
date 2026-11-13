@@ -2,6 +2,12 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:googleapis/calendar/v3.dart' as cal;
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'device_connection.dart';
 import 'note.dart';
 
@@ -148,6 +154,7 @@ class GoogleCalendarConnector {
   GoogleSignInAccount? _account;
 
   String? get connectedEmail => _account?.email;
+  String? get connectedAccountId => _account?.id;
   bool get isConnected => _account != null;
 
   /// Interactive connect: account picker + scope consent. User cancellation
@@ -187,56 +194,84 @@ class GoogleCalendarConnector {
 
   /// Inserts the note's event into the app-created "Field Notes" calendar,
   /// creating that calendar on first use. Returns the event link on success.
-  Future<GoogleCalendarResult> addEventFor(Note n) async {
+  Future<GoogleCalendarResult> addEventFor(
+    Note n, {
+    NoteCalendarEvent? reviewed,
+  }) async {
     final account = _account;
     if (account == null) {
       return const GoogleCalendarResult.failure(
         'Google Calendar is not connected yet.',
       );
     }
+    http.Client? client;
     try {
       final auth = await account.authorizationClient.authorizeScopes(const [
         kGoogleCalendarScope,
       ]);
-      final client = auth.authClient(scopes: const [kGoogleCalendarScope]);
+      client = auth.authClient(scopes: const [kGoogleCalendarScope]);
+      if (_account?.id != account.id) {
+        throw StateError('Google account changed; review again');
+      }
       final api = cal.CalendarApi(client);
 
-      // The scope only exposes calendars this app created, so a name match
-      // here is always one of ours; create it on first use.
-      String? calendarId;
-      final list = await api.calendarList.list();
-      for (final entry in list.items ?? const <cal.CalendarListEntry>[]) {
-        if (entry.summary == kFieldNotesCalendarName) {
-          calendarId = entry.id;
-          break;
-        }
-      }
-      if (calendarId == null) {
-        final created = await api.calendars.insert(
-          cal.Calendar(summary: kFieldNotesCalendarName),
-        );
-        calendarId = created.id;
-      }
-      if (calendarId == null) {
-        return const GoogleCalendarResult.failure(
-          'Google did not return a calendar to write to.',
-        );
-      }
-
-      final spec = NoteCalendarEvent.build(n);
-      final event = cal.Event(
-        summary: spec.title,
-        description: spec.description,
-        start: cal.EventDateTime(dateTime: spec.start.toUtc(), timeZone: 'UTC'),
-        end: cal.EventDateTime(dateTime: spec.end.toUtc(), timeZone: 'UTC'),
+      // calendar.app.created does NOT authorize calendarList.list. Keep the
+      // returned secondary calendar ID under this Google account's stable ID.
+      final prefs = await SharedPreferences.getInstance();
+      await saveReviewedCalendarEvent(
+        api,
+        prefs,
+        account.id,
+        reviewed ?? NoteCalendarEvent.build(n),
+        noteId: n.id,
       );
-      await api.events.insert(event, calendarId);
-      client.close();
       return const GoogleCalendarResult.ok();
     } catch (_) {
       return const GoogleCalendarResult.failure(
-        'Could not add the event to Google Calendar. The note is unchanged.',
+        'Calendar save could not be confirmed. Check Calendar before trying again to avoid a duplicate. The note is unchanged.',
       );
+    } finally {
+      client?.close();
     }
+  }
+}
+
+/// Narrow-scope writer. No calendar list or primary-calendar access.
+Future<void> saveReviewedCalendarEvent(
+  cal.CalendarApi api,
+  SharedPreferences prefs,
+  String accountId,
+  NoteCalendarEvent spec, {
+  required String noteId,
+}) async {
+  if (spec.title.trim().isEmpty || !spec.end.isAfter(spec.start)) {
+    throw ArgumentError('Review a title and a valid start/end before saving');
+  }
+  final key = 'fieldNotesCalendarId.$accountId';
+  var calendarId = prefs.getString(key);
+  if (calendarId == null) {
+    final created = await api.calendars.insert(
+      cal.Calendar(summary: kFieldNotesCalendarName),
+    );
+    calendarId = created.id;
+    if (calendarId == null) throw StateError('No calendar ID returned');
+    if (!await prefs.setString(key, calendarId)) {
+      throw StateError('Calendar ID could not be saved');
+    }
+  }
+  final eventId =
+      'fn${sha256.convert(utf8.encode(jsonEncode([noteId, spec.title, spec.description, spec.start.toUtc().toIso8601String(), spec.end.toUtc().toIso8601String()])))}';
+  final event = cal.Event(
+    id: eventId,
+    summary: spec.title,
+    description: spec.description,
+    start: cal.EventDateTime(dateTime: spec.start.toUtc(), timeZone: 'UTC'),
+    end: cal.EventDateTime(dateTime: spec.end.toUtc(), timeZone: 'UTC'),
+  );
+  try {
+    await api.events.insert(event, calendarId);
+  } on cal.DetailedApiRequestError catch (e) {
+    if (e.status == 404) await prefs.remove(key);
+    rethrow;
   }
 }
