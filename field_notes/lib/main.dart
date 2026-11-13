@@ -761,10 +761,11 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   Future<void> _disconnectGoogleCalendar() async {
+    if (_managedConnection && !await _unlinkCloud()) return;
     await _googleCalendar.disconnect();
     if (!mounted) return;
     setState(() {});
-    _snack('Google Calendar disconnected.');
+    _snack('Google Calendar disconnected. Cloud access is unlinked.');
   }
 
   /// Hands the visit to the phone's calendar app via an INSERT intent:
@@ -1396,6 +1397,23 @@ class _NotesHomePageState extends State<NotesHomePage>
     );
     if (result == null || !mounted) return;
     final name = result.trim();
+    // Identity first: the family list is checked by the service from a Google
+    // sign-in proof. Nothing is saved or sent if sign-in does not complete.
+    String? idToken;
+    if (GoogleSignInSession.required) {
+      setState(() => _connectionBusy = true);
+      final identity = await GoogleSignInSession.idToken();
+      if (!mounted) return;
+      setState(() => _connectionBusy = false);
+      if (identity.token == null) {
+        _snack(
+          identity.error ??
+              'Google sign-in did not complete. Nothing was requested.',
+        );
+        return;
+      }
+      idToken = identity.token;
+    }
     _cloudConsent = true;
     _managedConnection = true;
     try {
@@ -1414,12 +1432,14 @@ class _NotesHomePageState extends State<NotesHomePage>
     await _checkDeviceConnection(
       request: true,
       label: name.isEmpty ? 'Family phone' : name,
+      idToken: idToken,
     );
   }
 
   Future<void> _checkDeviceConnection({
     bool request = false,
     String label = 'Family phone',
+    String? idToken,
   }) async {
     if (_connectionBusy || !mounted) return;
     setState(() => _connectionBusy = true);
@@ -1431,6 +1451,7 @@ class _NotesHomePageState extends State<NotesHomePage>
         request ? 'request' : 'status',
         proof,
         label: label,
+        idToken: idToken,
       );
       if (!mounted) return;
       if (status == 'approved') {
@@ -1452,8 +1473,7 @@ class _NotesHomePageState extends State<NotesHomePage>
             'Connected. Existing recordings stay local until you tap Transcribe now.',
           );
       } else {
-        if (_managedConnection &&
-            (status == 'revoked' || status == 'rejected')) {
+        if (_managedConnection) {
           await _tokenStore.clear();
           _cloudToken = '';
           _cloudEndpoint = '';
@@ -1461,7 +1481,12 @@ class _NotesHomePageState extends State<NotesHomePage>
         }
         setState(
           () => _connectionState = switch (status) {
-            'pending' => 'Waiting for the family owner to approve this phone. Reopen the app or tap Check connection after approval. No audio has been sent.',
+            'pending' => switch (connection.reason) {
+              'not-on-family-list' => 'This Google account is not on the family list yet. The owner can add it. Then tap Connect cloud transcription to sign in again. No audio has been sent.',
+              'identity-invalid' => 'Google sign-in could not be verified for this phone. Tap Connect cloud transcription to try again. No audio has been sent.',
+              'identity-unavailable' => 'Google sign-in could not be checked right now. Try again later. No audio has been sent.',
+              _ => 'Family access is not connected yet. If the owner has added your account, tap Connect cloud transcription to sign in again. No audio has been sent.',
+            },
             'rejected' => 'Access was declined. Recordings remain on this phone. Ask the family owner before trying again.',
             'revoked' => 'Access was removed by the owner. Recordings remain on this phone.',
             'capacity' => 'The service is at its device or request limit. The owner can review devices. On-device recording still works.',
@@ -1479,7 +1504,21 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
-  Future<void> _unlinkCloud() async {
+  Future<bool> _unlinkCloud() async {
+    // Revoke the server credential before claiming the phone is disconnected.
+    if (_managedConnection) {
+      try {
+        final connection = DeviceConnection();
+        await connection.request(
+          kCloudEndpoint,
+          'disconnect',
+          await connection.secret(),
+        );
+      } catch (_) {
+        _snack('Could not disconnect from the service. Try again when online.');
+        return false;
+      }
+    }
     _cloudConsent = false;
     try {
       await _tokenStore.clear();
@@ -1497,6 +1536,7 @@ class _NotesHomePageState extends State<NotesHomePage>
       });
     } catch (_) {}
     _snack('This phone is unlinked. Recordings stay on the phone.');
+    return true;
   }
 
   Future<void> _saveProfile(String name, List<String> languages) async {
@@ -1823,14 +1863,24 @@ class _ConnectDeviceDialogState extends State<_ConnectDeviceDialog> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Your recordings are sent to the private family service when you ask to transcribe, and that service may pass them to an external AI speech provider. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
+              'Sign in with a family-listed Google account. Audio stays on this phone until you tap Transcribe now for a note. Stopping a recording does not upload it. This does not give the app Calendar access.',
+            ),
+            const SizedBox(height: 8),
+            const ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              title: Text('What is shared and when'),
+              children: [
+                Text(
+                  'Transcribe now sends that note\'s audio to the private family service on Cloudflare for AI transcription and a short summary. Previously requested unfinished jobs can retry when you reopen the app. Connecting alone sends no audio. Shared free daily limits apply.\n\nThe service checks your Google identity and stores your email, Google account ID, phone label and access status. Google sign-in does not replace this audio-sharing consent. Removing your account from the family list revokes access for later requests.',
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             TextField(
               controller: _label,
               maxLength: 60,
               decoration: const InputDecoration(
-                labelText: 'Phone name for owner approval',
+                labelText: 'Phone name',
                 hintText: 'e.g. Dad field phone',
               ),
             ),
