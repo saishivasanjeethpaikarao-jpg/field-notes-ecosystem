@@ -1,0 +1,157 @@
+name: native-runtime-check
+
+# Manual only. Disposable emulator, synthetic data only. Tests the RECOVERED
+# debug APKs from earlier private runs (no rebuild of the app) plus the PDF /
+# launcher fixture. No Google account, no Calendar writes, no real recordings.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OLD_RUN: '43200775287'   # earlier v1.9 debug APK (artifact 13936026997)
+      NEW_RUN: '43390719033'   # current build, commit 066afe8 (artifact 14021256348)
+      NEW_APK_SHA256: f579547557c34cf68b39ce703d52c4f76ffb9a7bca241b0adbb560313bb4d454
+      SIGNER_SHA256: 9ad4ba6e6672f4b58d96aecbc15c8fe43b102299c42a2763c04d8158218f222f
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Recover both APKs from their private runs
+        uses: actions/download-artifact@v4
+        with:
+          name: field-notes-debug-apk
+          run-id: ${{ env.OLD_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: apk/old
+
+      - name: Recover the current APK
+        uses: actions/download-artifact@v4
+        with:
+          name: field-notes-debug-apk
+          run-id: ${{ env.NEW_RUN }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: apk/new
+
+      - name: Verify APK identity and signer before anything else
+        run: |
+          set -euo pipefail
+          ls -l apk/old apk/new
+          OLD=$(ls apk/old/*.apk | head -1); NEW=$(ls apk/new/*.apk | head -1)
+          echo "OLD=$OLD" >> "$GITHUB_ENV"; echo "NEW=$NEW" >> "$GITHUB_ENV"
+          python3 ci/runtime/apkinfo.py "$OLD" | tee /tmp/old.txt
+          python3 ci/runtime/apkinfo.py "$NEW" | tee /tmp/new.txt
+          grep -q "signer_sha256 $SIGNER_SHA256" /tmp/old.txt
+          grep -q "signer_sha256 $SIGNER_SHA256" /tmp/new.txt
+          grep -q "apk_sha256 $NEW_APK_SHA256" /tmp/new.txt
+
+      - name: Free runner disk space
+        run: |
+          set -euo pipefail
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL /usr/local/.ghcup /usr/share/swift /usr/local/share/powershell
+          sudo apt-get clean || true
+          df -h /
+
+      - name: KVM and emulator image
+        run: |
+          set -euo pipefail
+          test -e /dev/kvm || { echo 'No KVM available; emulator checks blocked'; exit 1; }
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager 'system-images;android-35;google_apis;x86_64' > /tmp/emulator-install.txt 2>&1 || { tail -30 /tmp/emulator-install.txt; test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"; }
+          test -d "$ANDROID_HOME/system-images/android-35/google_apis/x86_64"
+          df -h /
+
+      # The PDF/launcher fixture needs the Flutter project. Failure here must
+      # not hide the runtime scenarios, so it is allowed to fail on its own.
+      - uses: subosito/flutter-action@v2
+        continue-on-error: true
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+
+      - name: Build PDF fixture apks
+        id: pdfbuild
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          python3 - <<'PYFONT'
+          import base64, pathlib
+          d=pathlib.Path('field_notes/assets/fonts')
+          for name in ['NotoSans-Regular.ttf','NotoSansTelugu-Regular.ttf','NotoSansDevanagari-Regular.ttf']:
+              pieces=sorted(d.glob(name+'.b64.*'))
+              assert pieces, 'Missing font source: '+name
+              (d/name).write_bytes(base64.b64decode(''.join(p.read_text().strip() for p in pieces), validate=True))
+          PYFONT
+          cd field_notes
+          flutter precache --universal
+          flutter pub get
+          mkdir -p android/app
+          printf '%s' "${{ secrets.FIELD_NOTES_DEBUG_KEYSTORE }}" | base64 -d > android/app/debug.keystore
+          FLUTTER_ROOT_DIR="$(dirname "$(dirname "$(command -v flutter)")")"
+          SRC="$FLUTTER_ROOT_DIR/bin/cache/artifacts/gradle_wrapper"
+          test -f "$SRC/gradlew" && test -f "$SRC/gradle/wrapper/gradle-wrapper.jar"
+          cp -n "$SRC/gradlew" android/gradlew
+          mkdir -p android/gradle/wrapper
+          cp -n "$SRC/gradle/wrapper/gradle-wrapper.jar" android/gradle/wrapper/gradle-wrapper.jar
+          chmod +x android/gradlew
+          grep -q '^flutter.sdk=' android/local.properties
+          cd android
+          ./gradlew :pdfcheck:assembleDebug :pdfcheck:assembleDebugAndroidTest --no-daemon
+
+      - name: Emulator runtime scenarios and PDF fixture
+        timeout-minutes: 25
+        run: |
+          set -uo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          mkdir -p out
+          echo no | avdmanager create avd --force --name fncheck --package 'system-images;android-35;google_apis;x86_64'
+          emulator -avd fncheck -no-window -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 2048 > /tmp/fn-emulator.log 2>&1 &
+          EMU=$!
+          trap 'adb emu kill || true; kill "$EMU" 2>/dev/null || true' EXIT
+          timeout 360s adb wait-for-device
+          BOOTED=false
+          for i in $(seq 1 150); do
+            if [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ]; then BOOTED=true; break; fi
+            sleep 2
+          done
+          test "$BOOTED" = true || { tail -50 /tmp/fn-emulator.log; echo 'Emulator did not boot' >> out/results.tsv; exit 1; }
+          adb shell getprop ro.build.fingerprint | tee out/emulator-image.txt
+          bash ci/runtime/run.sh "$OLD" "$NEW" out || true
+          # PDF / launcher fixture on the same emulator (only if it was built)
+          P=field_notes/build/pdfcheck/outputs/apk
+          if [ -f "$P/debug/pdfcheck-debug.apk" ]; then
+            adb install -r "$P/debug/pdfcheck-debug.apk" && adb install -r "$P/androidTest/debug/pdfcheck-debug-androidTest.apk" \
+              && timeout 120s adb shell am instrument -w ai.arena.fieldnotes.pdfcheck.test/android.test.InstrumentationTestRunner | tee out/native-test.txt
+            if grep -q 'OK (1 test)' out/native-test.txt 2>/dev/null; then
+              printf 'S0-pdf-launcher-fixture\tPASS\tnative PDF/launcher fixture ran OK (1 test)\n' >> out/results.tsv
+              for NAME in native-mixed.pdf native-mixed.png native-launcher.png native-long.pdf; do
+                adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat "files/$NAME" > "out/$NAME" || true
+              done
+            else
+              printf 'S0-pdf-launcher-fixture\tFAIL\tinstrument did not report OK (1 test)\n' >> out/results.tsv
+            fi
+          else
+            printf 'S0-pdf-launcher-fixture\tINCONCLUSIVE\tfixture apks were not built (see Build PDF fixture apks step)\n' >> out/results.tsv
+          fi
+          {
+            echo '## native-runtime-check results'
+            echo '| scenario | status | detail |'; echo '|---|---|---|'
+            awk -F'\t' '{printf "| %s | %s | %s |\n",$1,$2,$3}' out/results.tsv
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-runtime-evidence
+          path: |
+            out/**
+          retention-days: 30
