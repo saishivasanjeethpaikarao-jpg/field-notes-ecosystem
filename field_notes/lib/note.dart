@@ -32,6 +32,11 @@ class Note {
   bool reviewed;
   bool recovered; // true when rebuilt from an interrupted recording
 
+  /// A user-set reminder for this note, local wall-clock. Null when unset.
+  /// The scheduled OS notification carries the same instant; both are
+  /// cleared together when the user cancels the reminder.
+  DateTime? reminderAt;
+
   Note({
     required this.id,
     required this.createdAt,
@@ -46,6 +51,7 @@ class Note {
     this.transcriptionEngine = '',
     this.reviewed = false,
     this.recovered = false,
+    this.reminderAt,
   });
 
   /// True once the user changed the transcribed text. The original stays in
@@ -67,6 +73,7 @@ class Note {
     'transcriptionEngine': transcriptionEngine,
     'reviewed': reviewed,
     'recovered': recovered,
+    if (reminderAt != null) 'reminderAt': reminderAt!.toIso8601String(),
   };
 
   static Note fromJson(Map<String, dynamic> j) => Note(
@@ -83,6 +90,9 @@ class Note {
     transcriptionEngine: j['transcriptionEngine'] as String? ?? '',
     reviewed: j['reviewed'] as bool? ?? false,
     recovered: j['recovered'] as bool? ?? false,
+    reminderAt: j['reminderAt'] == null
+        ? null
+        : DateTime.tryParse(j['reminderAt'] as String),
   );
 }
 
