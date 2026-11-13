@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
@@ -17,12 +19,18 @@ import 'notifications.dart';
 import 'pages/notes_page.dart';
 import 'pages/record_page.dart';
 import 'pages/settings_page.dart';
+import 'package:android_intent_plus/android_intent.dart';
+
+import 'google_calendar.dart';
 import 'note.dart';
 import 'review_screen.dart';
 import 'token_store.dart';
 import 'transcription.dart';
 import 'transfer.dart';
 import 'note_export.dart';
+import 'recording_guard.dart';
+import 'recording_task_handler.dart';
+import 'recording_stopper.dart';
 import 'device_connection.dart';
 import 'whisper_models.dart';
 
@@ -77,10 +85,14 @@ class SettingsStore {
     }
   }
 
+  /// Merges into the stored map: callers only pass the keys they own, so
+  /// profile/provider/consent keys written by other flows survive.
   Future<void> save(Map<String, String> settings) async {
+    final merged = await load();
+    merged.addAll(settings);
     final f = await _file();
     final tmp = File('${f.path}.tmp');
-    await tmp.writeAsString(jsonEncode(settings));
+    await tmp.writeAsString(jsonEncode(merged));
     await tmp.rename(f.path);
   }
 }
@@ -189,12 +201,16 @@ class NotesHomePage extends StatefulWidget {
     @visibleForTesting this.debugDirectory,
     @visibleForTesting this.debugRecording = false,
     @visibleForTesting this.debugPocketMode = true,
+    @visibleForTesting this.debugInitialTab,
   });
 
   final List<Note>? debugNotes;
   final Directory? debugDirectory;
   final bool debugRecording;
   final bool debugPocketMode;
+
+  /// Test-only: land on a tab other than Notes (0 = Record, 2 = Settings).
+  final int? debugInitialTab;
 
   @override
   State<NotesHomePage> createState() => _NotesHomePageState();
@@ -222,6 +238,13 @@ class _NotesHomePageState extends State<NotesHomePage>
   Timer? _timer;
   DateTime? _startedAt;
 
+  /// Serializes every recorder press: exactly one start/stop operation is
+  /// ever in flight, and a stop pressed mid-start is honored the moment
+  /// native capture is live. Without this, repeated taps raced a single
+  /// AudioRecorder, the foreground service and the session journal, and a
+  /// late-finishing start could silently undo a stop.
+  final RecordingGuard _recordingGuard = RecordingGuard();
+
   final _notifications = FieldNotesNotifications();
   final _pendingRetryTimers = <String, Timer>{};
 
@@ -243,6 +266,8 @@ class _NotesHomePageState extends State<NotesHomePage>
   String _connectionState = '';
   bool _connectionBusy = false;
   bool _cloudConsent = false;
+  String _profileName = '';
+  List<String> _profileLanguages = const [];
   bool _managedConnection = false;
   String _cloudEndpoint = '';
   String _cloudToken = '';
@@ -281,11 +306,20 @@ class _NotesHomePageState extends State<NotesHomePage>
   @override
   void initState() {
     super.initState();
+    // Stop pressed on the recording notification: same guarded path as the
+    // in-app button. Only meaningful while this isolate is alive; if the
+    // app process is gone, the ongoing-recording recovery flow takes over
+    // on next launch instead.
+    FlutterForegroundTask.addTaskDataCallback(_onTaskData);
     WidgetsBinding.instance.addObserver(this);
     if (widget.debugNotes != null) {
       _notes = widget.debugNotes!;
       _recording = widget.debugRecording;
       _pocketMode = widget.debugPocketMode;
+      if (widget.debugRecording) {
+        _recordingGuard.beginStart();
+        _recordingGuard.startCompleted();
+      }
     } else {
       _initNotes();
     }
@@ -297,6 +331,7 @@ class _NotesHomePageState extends State<NotesHomePage>
     final settings = await _settings.load();
     final trash = await _trashStore.load();
     notes.removeWhere((n) => trash.any((t) => t.id == n.id));
+    await _rescheduleReminders(notes);
     final installed = <String, bool>{};
     for (final m in whisperModelCatalog) {
       try {
@@ -316,6 +351,12 @@ class _NotesHomePageState extends State<NotesHomePage>
       _notes = notes;
       _trash = trash;
       _providerId = settings['provider'] ?? 'none';
+      _profileName = settings['profileName'] ?? '';
+      _profileLanguages = (settings['profileLanguages'] ?? '')
+          .split(',')
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
       _cloudConsent = settings['cloudConsent'] == 'true';
       _managedConnection = settings['deviceConnection'] == 'true';
       _cloudEndpoint = cloudToken.isNotEmpty ? kCloudEndpoint : '';
@@ -343,8 +384,13 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
+  void _onTaskData(Object data) {
+    if (data == kStopRecordingButtonId) _onRecordPressed();
+  }
+
   @override
   void dispose() {
+    FlutterForegroundTask.removeTaskDataCallback(_onTaskData);
     WidgetsBinding.instance.removeObserver(this);
     for (final t in _pendingRetryTimers.values) {
       t.cancel();
@@ -362,7 +408,10 @@ class _NotesHomePageState extends State<NotesHomePage>
       await FlutterForegroundTask.startService(
         notificationTitle: 'Field Notes is recording',
         notificationText: 'Recording continues while the phone is locked.',
-        notificationButtons: const [],
+        notificationButtons: const [
+          NotificationButton(id: kStopRecordingButtonId, text: 'Stop & save'),
+        ],
+        callback: recordingTaskCallback,
       );
       return true;
     } catch (_) {
@@ -370,66 +419,185 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
-  Future<void> _startRecording() async {
-    final mic = await Permission.microphone.request();
-    if (!mic.isGranted) {
-      _snack('Microphone permission is needed to record.');
-      return;
-    }
-    final notif = await Permission.notification.request();
-    if (!notif.isGranted) {
-      // Recording still works; the foreground-service notification just
-      // stays hidden on Android 13+. Continue anyway.
-    }
-    final dir = await getApplicationDocumentsDirectory();
-    // WAV 16 kHz mono: playable everywhere and directly transcribable
-    // on-device (AAC would need a codec step we do not ship).
-    final path = '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.wav';
-    final serviceOk = await _startForegroundService();
-    try {
-      await _recorder.start(
-        const RecordConfig(
-          encoder: AudioEncoder.wav,
-          sampleRate: 16000,
-          numChannels: 1,
-        ),
-        path: path,
-      );
-    } catch (_) {
-      try {
-        await FlutterForegroundTask.stopService();
-      } catch (_) {}
-      _snack('Recording failed to start. Nothing was captured.');
-      return;
-    }
-    _startedAt = DateTime.now();
-    await _session.mark(path, _startedAt!);
-    _elapsedSec = 0;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      setState(() => _elapsedSec++);
-    });
-    setState(() {
-      _recording = true;
-      _pocketMode = serviceOk;
-    });
-    if (!serviceOk) {
-      _snack(
-        'Background recording is unavailable. Keep the screen on for this one.',
-      );
+  /// Every recorder-button press funnels through here. Transitional states
+  /// swallow extra presses; a stop pressed while starting is remembered.
+  void _onRecordPressed() {
+    switch (_recordingGuard.phase) {
+      case RecordPhase.idle:
+        unawaited(_startRecording());
+      case RecordPhase.recording:
+        unawaited(_stopRecording());
+      case RecordPhase.starting:
+        // Remember it: when capture goes live we shut it down immediately.
+        if (_recordingGuard.requestStop() == false) setState(() {});
+      case RecordPhase.stopping:
+        break; // already settling; the button shows progress
     }
   }
 
-  Future<void> _stopRecording() async {
-    _timer?.cancel();
-    String? path;
+  Future<void> _startRecording() async {
+    _stopper = null; // fresh stop settlement per session
+    if (!_recordingGuard.beginStart()) return; // a transition owns the button
+    setState(() {}); // immediate "Starting" feedback on the first press
+    var captureLive = false;
     try {
-      path = await _recorder.stop();
+      final mic = await Permission.microphone.request();
+      if (!mic.isGranted) {
+        _recordingGuard.startAborted();
+        if (mounted) setState(() {});
+        _snack('Microphone permission is needed to record.');
+        return;
+      }
+      final notif = await Permission.notification.request();
+      if (!notif.isGranted) {
+        // Recording still works; the foreground-service notification just
+        // stays hidden on Android 13+. Continue anyway.
+      }
+      final dir = await getApplicationDocumentsDirectory();
+      // WAV 16 kHz mono: playable everywhere and directly transcribable
+      // on-device (AAC would need a codec step we do not ship).
+      final path =
+          '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.wav';
+      // Order matters on Android 14+: the microphone foreground service must
+      // be running before capture starts, or background mic access is cut.
+      final serviceOk = await _startForegroundService();
+      try {
+        await _recorder.start(
+          const RecordConfig(
+            encoder: AudioEncoder.wav,
+            sampleRate: 16000,
+            numChannels: 1,
+          ),
+          path: path,
+        );
+        captureLive = true;
+      } catch (_) {
+        try {
+          await FlutterForegroundTask.stopService();
+        } catch (_) {}
+        _recordingGuard.startAborted();
+        if (mounted) setState(() {});
+        _snack('Recording failed to start. Nothing was captured.');
+        return;
+      }
+      if (_recordingGuard.consumeStopRequestedDuringStart()) {
+        // He pressed stop while we were starting: settle native capture and
+        // the service NOW. Whatever was captured is PRESERVED by default -
+        // cancelling must never silently throw his audio away.
+        try {
+          await _recorder.stop();
+        } catch (_) {}
+        try {
+          await FlutterForegroundTask.stopService();
+        } catch (_) {}
+        _recordingGuard.startAborted();
+        if (mounted) setState(() {});
+        await _preserveCancelledStart(path);
+        return;
+      }
+      _startedAt = DateTime.now();
+      await _session.mark(path, _startedAt!);
+      _elapsedSec = 0;
+      _timer?.cancel();
+      _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+        setState(() => _elapsedSec++);
+      });
+      _recordingGuard.startCompleted();
+      setState(() {
+        _recording = true;
+        _pocketMode = serviceOk;
+      });
+      if (!serviceOk) {
+        _snack(
+          'Background recording is unavailable. Keep the screen on for this one.',
+        );
+      }
     } catch (_) {
-      path = null;
+      // Any unexpected failure before capture settled must not leave the
+      // mic, the service or the button stuck.
+      if (captureLive) {
+        try {
+          await _recorder.stop();
+        } catch (_) {}
+      }
+      try {
+        await FlutterForegroundTask.stopService();
+      } catch (_) {}
+      _recordingGuard.startAborted();
+      if (mounted) setState(() {});
+      _snack('Recording failed to start. Nothing was captured.');
     }
+  }
+
+  /// A stop requested during start still leaves the captured audio on the
+  /// phone as a normal note (deletable like any other). Only an empty file
+  /// is discarded.
+  Future<void> _preserveCancelledStart(String path) async {
+    final audio = File(path);
+    if (audio.existsSync() && audio.lengthSync() > 0) {
+      final note = Note(
+        id: DateTime.now().millisecondsSinceEpoch.toString(),
+        createdAt: DateTime.now(),
+        type: 'Field Visit',
+        audioPath: path,
+        durationSec: _elapsedSec,
+      );
+      setState(() => _notes.insert(0, note));
+      try {
+        await _store.save(_notes);
+        _snack('Recording cancelled. The partial audio was kept as a note.');
+      } catch (_) {
+        _snack('Audio is kept on the phone, but the note list failed to save.');
+      }
+    } else {
+      _snack('Recording cancelled before any audio was captured.');
+    }
+  }
+
+  /// Settles the native stop exactly once per recording session: routes
+  /// late completions, deduplicates retried presses onto the same native
+  /// call, and keeps errored stops honest. Fresh instance per session.
+  RecordingStopper? _stopper;
+
+  Future<void> _stopRecording() async {
+    if (!_recordingGuard.requestStop()) return; // only from `recording`
+    setState(() {}); // "Stopping" feedback
+    _timer?.cancel();
+    _timer = null;
+    final stopper = _stopper ??= RecordingStopper(
+      stopNative: _recorder.stop,
+      onSettled: _finishStop,
+      onUnknown: _enterUnknownStopState,
+    );
+    await stopper.requestStop();
+  }
+
+  /// The native stop timed out or threw: capture state is UNKNOWN and the
+  /// mic may still be hot. Do not stop the foreground service, do not
+  /// claim the stop worked, keep counting, and return the button to the
+  /// recording state so he can retry.
+  void _enterUnknownStopState() {
+    if (!mounted) return;
+    _timer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      setState(() => _elapsedSec++);
+    });
+    _recordingGuard.stopFailed();
+    setState(() {});
+    _snack(
+      'Stop did not finish. The recorder may still be on - tap the red button again.',
+    );
+  }
+
+  /// Runs exactly once per session (guaranteed by the stopper), after the
+  /// native stop has settled: service off, guard completes, audio kept.
+  Future<void> _finishStop(String? path) async {
+    if (!mounted) return;
+    _timer?.cancel();
+    _timer = null;
     try {
       await FlutterForegroundTask.stopService();
     } catch (_) {}
+    _recordingGuard.stopCompleted();
     setState(() {
       _recording = false;
       _pocketMode = false;
@@ -504,6 +672,146 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
+  /// Reminders are restored after reboot by the plugin's boot receiver, and
+  /// re-armed here on every launch as a second path. OS limits: inexact
+  /// alarms can be late under battery saving, and some phone makers block
+  /// boot receivers for apps that were force-stopped, so a missed reminder
+  /// is surfaced as overdue rather than assumed delivered.
+  Future<void> _rescheduleReminders(List<Note> notes) async {
+    final now = DateTime.now();
+    for (final n in notes) {
+      final at = n.reminderAt;
+      if (at == null) continue;
+      if (!at.isAfter(now)) {
+        // Overdue (phone was off or the alarm was dropped). Never cleared
+        // silently: the note keeps its time, the review screen shows it as
+        // overdue, and one notification says it was missed.
+        await _notifications.notifyMissedReminder(
+            _reminderNotificationId(n), _reminderTitle(n), at);
+        continue;
+      }
+      final title = n.summary.isNotEmpty
+          ? n.summary
+          : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+      await _notifications.scheduleNoteReminder(
+          _reminderNotificationId(n), title, at);
+    }
+  }
+
+  String _reminderTitle(Note n) => n.summary.isNotEmpty
+      ? n.summary
+      : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+
+  /// Stable notification id for a note's reminder. String hash codes in
+  /// Dart are content-based, so this survives restarts; reminders and
+  /// transcript notifications live in disjoint id ranges.
+  int _reminderNotificationId(Note n) => 100000 + (n.id.hashCode & 0x3fffffff);
+
+  /// Bumped on every setState so pushed detail pages rebuild with live state.
+  final ValueNotifier<int> _rev = ValueNotifier<int>(0);
+
+  @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _rev.value++;
+  }
+
+  void _openTranscriptionSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ValueListenableBuilder<int>(
+          valueListenable: _rev,
+          builder: (_, __, ___) => TranscriptionSettingsPage(
+            providerId: _providerId,
+            cloudConfigured: _cloudConfigured,
+            onConnectDevice: _connectDevice,
+            onCheckConnection: _cloudConsent ? _checkDeviceConnection : null,
+            connectionState: _connectionState,
+            connectionBusy: _connectionBusy,
+            onUnlinkCloud: _unlinkCloud,
+            modelInstalled: _modelInstalled,
+            downloadingModelId: _downloadingModelId,
+            downloadProgress: _downloadProgress,
+            onSetProvider: (id) => _setProvider(id),
+            onDownloadModel: (m) => _downloadModel(m),
+          ),
+        ),
+      ),
+    );
+  }
+
+  final GoogleCalendarConnector _googleCalendar = GoogleCalendarConnector();
+
+  Future<void> _connectGoogleCalendar() async {
+    final result = await _googleCalendar.connect();
+    if (!mounted) return;
+    setState(() {});
+    _snack(result.succeeded
+        ? 'Connected as ${result.connectedEmail}.'
+        : result.error!);
+  }
+
+  Future<void> _disconnectGoogleCalendar() async {
+    await _googleCalendar.disconnect();
+    if (!mounted) return;
+    setState(() {});
+    _snack('Google Calendar disconnected.');
+  }
+
+  /// Hands the visit to the phone's calendar app via an INSERT intent:
+  /// the calendar app shows a prefilled editor and the user confirms there.
+  /// No sign-in or permission needed; false when nothing handles it.
+  Future<bool> _addNoteToCalendar(Note n) async {
+    if (kIsWeb || !Platform.isAndroid) return false;
+    final spec = NoteCalendarEvent.build(n);
+    try {
+      final intent = AndroidIntent(
+        action: 'android.intent.action.INSERT',
+        data: 'content://com.android.calendar/events',
+        arguments: <String, dynamic>{
+          'title': spec.title,
+          'description': spec.description,
+          'beginTime': spec.start.millisecondsSinceEpoch,
+          'endTime': spec.end.millisecondsSinceEpoch,
+        },
+      );
+      await intent.launch();
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _setNoteReminder(Note n, DateTime when) async {
+    final title = n.summary.isNotEmpty
+        ? n.summary
+        : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+    final ok = await _notifications.scheduleNoteReminder(
+        _reminderNotificationId(n), title, when);
+    if (!ok) return false;
+    n.reminderAt = when;
+    try {
+      await _store.save(_notes);
+    } catch (_) {
+      // Persistence failed: undo the OS schedule so state stays honest.
+      await _notifications.cancelNoteReminder(_reminderNotificationId(n));
+      n.reminderAt = null;
+      _snack('Could not save the reminder. Nothing was scheduled.');
+      return false;
+    }
+    return true;
+  }
+
+  Future<void> _clearNoteReminder(Note n) async {
+    n.reminderAt = null;
+    await _notifications.cancelNoteReminder(_reminderNotificationId(n));
+    try {
+      await _store.save(_notes);
+    } catch (_) {
+      _snack('Reminder cancelled, but saving the note list failed.');
+    }
+  }
+
   Future<void> _openReview(Note n) async {
     final isWav = n.audioPath.toLowerCase().endsWith('.wav');
     final canTranscribe = _providerId == 'cloud'
@@ -523,6 +831,9 @@ class _NotesHomePageState extends State<NotesHomePage>
           onExport: () => _chooseExport([n]),
           onDelete: () => _deleteNote(n),
           onSaveCopyAudio: () => _saveCopyNote(n),
+          onSetReminder: (when) => _setNoteReminder(n, when),
+          onClearReminder: () => _clearNoteReminder(n),
+          onAddToCalendar: () => _addNoteToCalendar(n),
           // Tests drive the app with debug notes; playback stays off the
           // platform audio channel there.
           debugDisablePlayback: widget.debugNotes != null,
@@ -993,8 +1304,16 @@ class _NotesHomePageState extends State<NotesHomePage>
       }
     } else if (_providerId == 'cloud') {
       // Cloud failures stay queued and retry on the next app start; the
-      // recording is never dropped. The note shows the honest state.
+      // failure path deletes nothing. The note shows the honest state.
       await _setCloudState(n.id, result.error ?? 'failed');
+      if (silent) {
+        // A background attempt failed while nobody was watching: surface
+        // it, with the safety guarantee in the same breath.
+        final title = n.summary.isNotEmpty
+            ? n.summary
+            : 'Field visit - ${DateFormat('d MMM, h:mm a').format(n.createdAt)}';
+        _notifications.notifyTranscriptionFailed(title);
+      }
       if (!silent) {
         _snack(result.error ?? 'Transcription failed.');
       }
@@ -1070,7 +1389,7 @@ class _NotesHomePageState extends State<NotesHomePage>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'Your recordings are sent to the private family service when you ask to transcribe. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
+                'Your recordings are sent to the private family service when you ask to transcribe, and that service may pass them to an external AI speech provider. New recordings use cloud transcription after approval. Existing recordings are not uploaded just by connecting. Shared free daily limits apply; access is not unlimited.\n\nOne owner approval is needed for a new phone. There are no expiring codes to type. Approval stays on this phone across app updates.',
               ),
               const SizedBox(height: 12),
               TextField(
@@ -1202,12 +1521,29 @@ class _NotesHomePageState extends State<NotesHomePage>
     _snack('This phone is unlinked. Recordings stay on the phone.');
   }
 
+  Future<void> _saveProfile(String name, List<String> languages) async {
+    setState(() {
+      _profileName = name.trim();
+      _profileLanguages = languages;
+    });
+    try {
+      await _settings.save({
+        'profileName': _profileName,
+        'profileLanguages': _profileLanguages.join(','),
+      });
+    } catch (_) {
+      _snack('Could not save the profile on this phone. Try again.');
+    }
+  }
+
   void _snack(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  int _tab = 0;
+  // Notes home is the landing tab; the big center button opens Record.
+  late int _tab = widget.debugInitialTab ?? 1;
+
 
   @override
   Widget build(BuildContext context) {
@@ -1217,12 +1553,14 @@ class _NotesHomePageState extends State<NotesHomePage>
         children: [
           RecordPage(
             recording: _recording,
+            phase: _recordingGuard.phase,
             elapsedSec: _elapsedSec,
             pocketMode: _pocketMode,
-            onRecordTap: _recording ? _stopRecording : _startRecording,
+            onRecordTap: _onRecordPressed,
           ),
           NotesPage(
             notes: _notes,
+            profileName: _profileName,
             providerId: _providerId,
             transcribingNoteId: _transcribingNoteId,
             cloudStates: _cloudStates,
@@ -1235,6 +1573,9 @@ class _NotesHomePageState extends State<NotesHomePage>
             onExport: _exportNotes,
           ),
           SettingsPage(
+            profileName: _profileName,
+            profileLanguages: _profileLanguages,
+            onSaveProfile: _saveProfile,
             providerId: _providerId,
             cloudConfigured: _cloudConfigured,
             onConnectDevice: _connectDevice,
@@ -1247,23 +1588,223 @@ class _NotesHomePageState extends State<NotesHomePage>
             downloadProgress: _downloadProgress,
             onSetProvider: (id) => _setProvider(id),
             onDownloadModel: (m) => _downloadModel(m),
+            onOpenTranscription: _openTranscriptionSettings,
+            googleConfigured: kGoogleCalendarConfigured,
+            googleEmail: _googleCalendar.connectedEmail ?? '',
+            onGoogleConnect: _connectGoogleCalendar,
+            onGoogleDisconnect: _disconnectGoogleCalendar,
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.mic_none),
-            selectedIcon: Icon(Icons.mic),
-            label: 'Record',
+      // Match the record screen's dark surface so the dock doesn't read
+      // as a cream strip stitched onto it.
+      backgroundColor: _tab == 0 ? const Color(0xFF12291A) : null,
+      bottomNavigationBar: _HomeNavBar(
+        tab: _tab,
+        onSelect: (i) => setState(() => _tab = i),
+        recording: _recording,
+        busy:
+              _recordingGuard.phase == RecordPhase.starting ||
+              _recordingGuard.phase == RecordPhase.stopping,
+        onRecordToggle: _onRecordPressed,
+      ),
+    );
+  }
+}
+
+/// The bottom dock from the approved redesign: Notes and Settings flank a
+/// raised center record button. Tab indices match the IndexedStack:
+/// 0 = Record, 1 = Notes, 2 = Settings.
+class _HomeNavBar extends StatelessWidget {
+  const _HomeNavBar({
+    required this.tab,
+    required this.onSelect,
+    required this.recording,
+    required this.busy,
+    required this.onRecordToggle,
+  });
+
+  final int tab;
+  final ValueChanged<int> onSelect;
+
+  /// While the Record tab is showing, the center button mirrors the
+  /// page's own record/stop button - same action, same state.
+  final bool recording;
+  final bool busy;
+  final VoidCallback onRecordToggle;
+
+  @override
+  Widget build(BuildContext context) {
+    final onRecordTab = tab == 0;
+    final barColor = onRecordTab ? const Color(0xFF1E3D28) : Colors.white;
+    final selectedColor =
+        onRecordTab ? const Color(0xFFA5D6A7) : const Color(0xFF1B5E20);
+    final unselectedColor =
+        onRecordTab ? const Color(0xFF6E8776) : const Color(0xFF9A9480);
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        child: SizedBox(
+          height: 86,
+          child: Stack(
+            alignment: Alignment.bottomCenter,
+            clipBehavior: Clip.none,
+            children: [
+              Container(
+                height: 62,
+                decoration: BoxDecoration(
+                  color: barColor,
+                  borderRadius: BorderRadius.circular(24),
+                  boxShadow: [
+                    BoxShadow(
+                      color: const Color(0xFF1C2420).withValues(alpha: 0.12),
+                      blurRadius: 22,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: _NavItem(
+                        icon: Icons.description_outlined,
+                        selectedIcon: Icons.description,
+                        label: 'Notes',
+                        selected: tab == 1,
+                        selectedColor: selectedColor,
+                        unselectedColor: unselectedColor,
+                        onTap: () => onSelect(1),
+                      ),
+                    ),
+                    const SizedBox(width: 84), // space under the record button
+                    Expanded(
+                      child: _NavItem(
+                        icon: Icons.settings_outlined,
+                        selectedIcon: Icons.settings,
+                        label: 'Settings',
+                        selected: tab == 2,
+                        selectedColor: selectedColor,
+                        unselectedColor: unselectedColor,
+                        onTap: () => onSelect(2),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Positioned(
+                bottom: 18,
+                child: GestureDetector(
+                  onTap: onRecordTab ? onRecordToggle : () => onSelect(0),
+                  child: Container(
+                    width: 76,
+                    height: 76,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: recording
+                            ? const [Color(0xFFD32F2F), Color(0xFFE53935)]
+                            : const [Color(0xFF1B5E20), Color(0xFF2E7D32)],
+                      ),
+                      border: Border.all(
+                        color: onRecordTab
+                            ? const Color(0xFF12291A)
+                            : const Color(0xFFF6F3EC),
+                        width: 5,
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: (recording
+                                  ? const Color(0xFFD32F2F)
+                                  : const Color(0xFF1B5E20))
+                              .withValues(alpha: 0.4),
+                          blurRadius: 20,
+                          offset: const Offset(0, 8),
+                        ),
+                      ],
+                    ),
+                    child: busy
+                        ? const Padding(
+                            padding: EdgeInsets.all(22),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 3,
+                              color: Colors.white,
+                            ),
+                          )
+                        : Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              if (recording)
+                                const Icon(
+                                  Icons.stop_rounded,
+                                  color: Colors.white,
+                                  size: 30,
+                                )
+                              else
+                                const Icon(
+                                  Icons.mic,
+                                  color: Colors.white,
+                                  size: 28,
+                                ),
+                              Text(
+                                recording ? 'STOP' : 'RECORD',
+                                style: const TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.5,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          NavigationDestination(icon: Icon(Icons.list_alt), label: 'Notes'),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Settings',
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.selectedIcon,
+    required this.label,
+    required this.selected,
+    required this.selectedColor,
+    required this.unselectedColor,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final IconData selectedIcon;
+  final String label;
+  final bool selected;
+  final Color selectedColor;
+  final Color unselectedColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected ? selectedColor : unselectedColor;
+    return InkWell(
+      borderRadius: BorderRadius.circular(24),
+      onTap: onTap,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(selected ? selectedIcon : icon, color: color, size: 24),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: color,
+            ),
           ),
         ],
       ),
