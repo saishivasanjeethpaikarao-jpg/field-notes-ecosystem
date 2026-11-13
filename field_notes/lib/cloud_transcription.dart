@@ -101,7 +101,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
       return const TranscriptResult(
         status: TranscriptionStatus.failed,
         providerId: 'cloud',
-        error: 'No connection. The app will retry; the recording is safe.',
+        error: 'No connection. The app will retry. Check the recording in the note.',
       );
     } catch (_) {
       return const TranscriptResult(
