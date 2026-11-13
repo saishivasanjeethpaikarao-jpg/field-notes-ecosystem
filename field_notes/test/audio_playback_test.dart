@@ -126,7 +126,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('Notes'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(ListTile));
+      await tester.tap(find.byKey(const Key('note-card-save-ui')));
       await tester.pumpAndSettle();
       await tester.runAsync(() async {
         await tester.tap(find.byIcon(Icons.download));
