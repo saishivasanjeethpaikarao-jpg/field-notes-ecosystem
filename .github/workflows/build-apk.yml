@@ -128,12 +128,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: |
-            cd field_notes/android
-            ./gradlew :pdfcheck:connectedDebugAndroidTest
-            mkdir -p ../../native-validation
-            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.png > ../../native-validation/native-photo.png
-            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.pdf > ../../native-validation/native-photo.pdf
-            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-mixed.png > ../../native-validation/native-mixed.png
+            sh -ec 'cd field_notes/android && ./gradlew :pdfcheck:connectedDebugAndroidTest && mkdir -p ../../native-validation && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.png > ../../native-validation/native-photo.png && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.pdf > ../../native-validation/native-photo.pdf && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-mixed.png > ../../native-validation/native-mixed.png'
 
       - uses: actions/upload-artifact@v4
         if: always()
