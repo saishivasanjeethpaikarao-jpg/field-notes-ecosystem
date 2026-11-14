@@ -39,6 +39,8 @@ class Note {
   /// review screen - the full transcript is always kept verbatim. Empty
   /// when no summary exists yet.
   String summary;
+  String noteTitle, findings, observations, followUps;
+  bool notesDraft;
 
   /// Historical AI drafts retained when a deliberate new transcription runs.
   /// Never used as the current transcript's summary or as a calendar fact.
@@ -81,6 +83,11 @@ class Note {
     this.originalTranscript = '',
     this.details = '',
     this.summary = '',
+    this.noteTitle = '',
+    this.findings = '',
+    this.observations = '',
+    this.followUps = '',
+    this.notesDraft = false,
     List<String>? previousGeneratedSummaries,
     this.transcriptionProvider = '',
     this.transcriptionLanguage = 'unknown',
@@ -157,6 +164,11 @@ class Note {
     'originalTranscript': originalTranscript,
     'details': details,
     'summary': summary,
+    'noteTitle': noteTitle,
+    'findings': findings,
+    'observations': observations,
+    'followUps': followUps,
+    'notesDraft': notesDraft,
     'previousGeneratedSummaries': previousGeneratedSummaries,
     'transcriptionProvider': transcriptionProvider,
     'transcriptionLanguage': transcriptionLanguage,
@@ -196,6 +208,11 @@ class Note {
     originalTranscript: j['originalTranscript'] as String? ?? '',
     details: j['details'] as String? ?? '',
     summary: j['summary'] as String? ?? '',
+    noteTitle: j['noteTitle'] as String? ?? '',
+    findings: j['findings'] as String? ?? '',
+    observations: j['observations'] as String? ?? '',
+    followUps: j['followUps'] as String? ?? '',
+    notesDraft: j['notesDraft'] == true,
     previousGeneratedSummaries: (j['previousGeneratedSummaries'] as List?)
         ?.whereType<String>()
         .toList(),

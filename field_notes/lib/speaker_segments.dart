@@ -129,17 +129,14 @@ List<TimedWords> parseWhisperVtt(String vtt) {
 
 /// Only show a parallel labelled transcript when timed text matches the exact
 /// saved original (ignoring whitespace). Never rewrite or diarize from words.
-String? labelTimedTranscript(
-  String original,
-  String vtt,
-  List<SpeakerSpan> spans,
-) {
+List<({String label, double start, double end, String text})>?
+conversationTurns(String original, String vtt, List<SpeakerSpan> spans) {
   final cues = parseWhisperVtt(vtt);
   String compact(String s) => s.replaceAll(RegExp(r'\s+'), '');
   if (cues.isEmpty ||
       compact(cues.map((x) => x.text).join()) != compact(original))
     return null;
-  final out = <String>[];
+  final out = <({String label, double start, double end, String text})>[];
   for (final cue in cues) {
     final active = spans
         .where((s) => s.end > cue.start && s.start < cue.end)
@@ -163,7 +160,19 @@ String? labelTimedTranscript(
       if (covered / (cue.end - cue.start) >= .90)
         label = 'Person ${persons.single}';
     }
-    out.add('$label [${cue.start.toStringAsFixed(1)}s]: ${cue.text}');
+    out.add((label: label, start: cue.start, end: cue.end, text: cue.text));
   }
-  return out.join('\n\n');
+  return out;
+}
+
+/// Plain-text exports use the same guarded conversation as the note screen.
+String? labelTimedTranscript(
+  String original,
+  String vtt,
+  List<SpeakerSpan> spans,
+) {
+  final turns = conversationTurns(original, vtt, spans);
+  return turns
+      ?.map((t) => '${t.label} [${t.start.toStringAsFixed(1)}s]: ${t.text}')
+      .join('\n\n');
 }

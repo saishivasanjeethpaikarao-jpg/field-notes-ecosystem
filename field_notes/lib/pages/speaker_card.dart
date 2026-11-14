@@ -36,6 +36,7 @@ class _SpeakerCardState extends State<SpeakerCard> with WidgetsBindingObserver {
 
   bool busy = false, stopped = false;
   String progress = '';
+  int visibleTurns = 30;
   final models = SpeakerModels();
   @override
   void dispose() {
@@ -168,7 +169,7 @@ class _SpeakerCardState extends State<SpeakerCard> with WidgetsBindingObserver {
         .toSet();
     final labelled = spans.isEmpty
         ? null
-        : labelTimedTranscript(n.originalTranscript, n.timedTranscript, spans);
+        : conversationTurns(n.originalTranscript, n.timedTranscript, spans);
     return Card(
       color: FnColors.card,
       shape: FnShape.card,
@@ -179,33 +180,94 @@ class _SpeakerCardState extends State<SpeakerCard> with WidgetsBindingObserver {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('Speakers', style: FnText.title),
+            const Text('Conversation', style: FnText.title),
             const SizedBox(height: 8),
             Text(
               spans.isEmpty
-                  ? 'Experimental voice groups, analyzed on this phone. Your Cloudflare transcript stays unchanged.'
+                  ? 'Keep your Cloudflare transcript. Add draft voice labels here with on-phone analysis. No second cloud AI call.'
                   : '${labels.length} draft voice group(s). Check against the audio; labels are estimates.',
             ),
-            if (spans.isNotEmpty)
-              ExpansionTile(
-                title: const Text('View speaker timeline'),
-                tilePadding: EdgeInsets.zero,
-                children: [
-                  if (labelled != null)
-                    SelectableText(labelled)
-                  else ...[
-                    const Text(
-                      'This transcript has no matching timecodes. Voice groups are shown by audio time, without guessing which words belong to whom.',
+            if (spans.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              if (labelled != null) ...[
+                const Text(
+                  'Original words, with draft voice labels',
+                  style: FnText.caption,
+                ),
+                if (n.transcript != n.originalTranscript)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6, bottom: 8),
+                    child: Text(
+                      'Your corrected transcript is kept below. Voice labels refer to the original words, not your edits.',
+                      style: FnText.caption,
                     ),
-                    for (final s in spans)
-                      ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(s.label),
-                        subtitle: Text('${_time(s.start)} - ${_time(s.end)}'),
-                      ),
-                  ],
-                ],
+                  ),
+                for (final turn in labelled.take(visibleTurns))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 12,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              turn.label,
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: FnColors.primary,
+                              ),
+                            ),
+                            Text(_time(turn.start), style: FnText.caption),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: turn.label == 'Person 2'
+                                ? FnColors.badgeBg
+                                : FnColors.chipBg,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: SelectableText(
+                            turn.text,
+                            style: FnText.body.copyWith(
+                              fontFamilyFallback: const [
+                                'NotoSansTelugu',
+                                'NotoSansDevanagari',
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ] else ...[
+                const Text('Voice timeline', style: FnText.heading),
+                const SizedBox(height: 6),
+                const Text(
+                  'This note has no matching transcript timecodes. These are audio times only; words have not been assigned to people.',
+                  style: FnText.caption,
+                ),
+                for (final span in spans.take(visibleTurns))
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(span.label),
+                    subtitle: Text('${_time(span.start)} - ${_time(span.end)}'),
+                  ),
+              ],
+            ],
+            if ((labelled?.length ?? spans.length) > visibleTurns)
+              TextButton(
+                onPressed: () => setState(() => visibleTurns += 30),
+                child: Text(
+                  'Show more conversation (${(labelled?.length ?? spans.length) - visibleTurns} remaining)',
+                ),
               ),
             if (busy) ...[
               const SizedBox(height: 8),
@@ -231,13 +293,13 @@ class _SpeakerCardState extends State<SpeakerCard> with WidgetsBindingObserver {
                     icon: const Icon(Icons.record_voice_over_outlined),
                     label: Text(
                       spans.isEmpty
-                          ? 'Detect speakers'
+                          ? 'Add speaker labels'
                           : 'Analyze voices again',
                     ),
                   ),
                   TextButton(
                     onPressed: licenses,
-                    child: const Text('Model licenses'),
+                    child: const Text('About voice analysis'),
                   ),
                 ],
               ),

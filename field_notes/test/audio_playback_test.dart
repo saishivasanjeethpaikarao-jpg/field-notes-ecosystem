@@ -226,6 +226,15 @@ void main() {
         await tester.pumpAndSettle();
         // The reason shows as plain text; the editable transcript field only
         // appears once a real transcript exists. No placeholder-as-transcript.
+        expect(find.byType(RecordingPlayerCard), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.textContaining('Transcription is off'),
+          100,
+          scrollable: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.restorationId != 'editable',
+          ),
+        );
+        await tester.pumpAndSettle();
         expect(find.textContaining('Transcription is off'), findsOneWidget);
         final fields = tester.widgetList<TextField>(find.byType(TextField));
         for (final f in fields) {
@@ -234,7 +243,6 @@ void main() {
             isNot(contains('Transcription is off')),
           );
         }
-        expect(find.byType(RecordingPlayerCard), findsOneWidget);
       },
     );
   });

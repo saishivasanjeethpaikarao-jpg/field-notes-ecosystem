@@ -180,6 +180,7 @@ void main() {
       updates.value++;
       await t.pumpAndSettle();
       expect(find.text('2/13 sections'), findsNothing);
+      await t.scrollUntilVisible(find.text('Draft transcript'),120, scrollable:find.byWidgetPredicate((w)=>w is Scrollable && w.restorationId!='editable'));
       expect(find.text('finished draft'), findsWidgets);
     },
   );

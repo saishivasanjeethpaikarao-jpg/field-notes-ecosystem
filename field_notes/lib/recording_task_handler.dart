@@ -14,14 +14,27 @@ void recordingTaskCallback() {
 }
 
 class RecordingTaskHandler extends TaskHandler {
+  DateTime? _started;
   @override
-  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {}
+  Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
+    _started = timestamp;
+  }
 
   @override
-  void onRepeatEvent(DateTime timestamp) {}
+  void onRepeatEvent(DateTime timestamp) {
+    final elapsed = timestamp.difference(_started ?? timestamp).inSeconds;
+    FlutterForegroundTask.updateService(
+      notificationTitle: 'Field Notes is recording',
+      notificationText:
+          'Active · ${elapsed ~/ 60}:${(elapsed % 60).toString().padLeft(2, "0")} · Tap to return',
+    );
+  }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {}
+
+  @override
+  void onNotificationPressed() => FlutterForegroundTask.launchApp();
 
   @override
   void onNotificationButtonPressed(String id) {

@@ -138,8 +138,7 @@ void main() {
         frame(key, SpeakerCard(note: n, onSaved: () async {})),
       );
       await t.pumpAndSettle();
-      await t.tap(find.text('View speaker timeline'));
-      await t.pumpAndSettle();
+
       await capture(t, key, 'field-notes-speaker-timeline');
       expect(find.text('Overlapping voices'), findsOneWidget);
     },

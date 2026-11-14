@@ -35,6 +35,21 @@ String notesText(List<Note> notes, {bool imagesEmbedded = false}) {
     out.writeln(
       'Duration: ${n.durationSec} seconds | ${n.reviewed ? "Reviewed" : "Not reviewed"}',
     );
+    if (n.noteTitle.isNotEmpty ||
+        n.findings.isNotEmpty ||
+        n.observations.isNotEmpty ||
+        n.followUps.isNotEmpty) {
+      out.writeln(
+        'NOTES${n.notesDraft ? " - unreviewed transcript excerpts" : " - user edited"}',
+      );
+      if (n.noteTitle.isNotEmpty) out.writeln('Title: ${n.noteTitle}');
+      if (n.findings.isNotEmpty)
+        out.writeln('Key findings / source excerpts\n${n.findings}');
+      if (n.observations.isNotEmpty)
+        out.writeln('Observations\n${n.observations}');
+      if (n.followUps.isNotEmpty) out.writeln('Follow-ups\n${n.followUps}');
+      out.writeln();
+    }
     if (n.summary.isNotEmpty)
       out.writeln(
         'Draft AI summary (check against transcript)\n${n.summary}\n',
@@ -45,6 +60,10 @@ String notesText(List<Note> notes, {bool imagesEmbedded = false}) {
     if (n.isEdited)
       out.writeln('Original transcript (unchanged)\n${n.originalTranscript}\n');
     if (n.details.isNotEmpty) out.writeln('Added details\n${n.details}\n');
+    if (n.placeLabel.isEmpty && n.location?.resolvedPlace.isNotEmpty == true)
+      out.writeln(
+        'Place (phone-suggested, check before use): ${n.location!.resolvedPlace}',
+      );
     if (n.placeLabel.isNotEmpty)
       out.writeln('Place (user-entered, not verified): ${n.placeLabel}');
     final location = n.location;
@@ -275,12 +294,22 @@ Future<List<File>> createNoteExport(
         });
       }
     }
-    await const MethodChannel('ai.arena.fieldnotes/documents')
-        .invokeMethod('writePdf', {
-          'path': file.path,
-          'text': notesText(notes, imagesEmbedded: true),
-          'photos': photos,
-        });
+    try {
+      await const MethodChannel('ai.arena.fieldnotes/documents')
+          .invokeMethod('writePdf', {
+            'path': file.path,
+            'text': notesText(notes, imagesEmbedded: true),
+            'photos': photos,
+          });
+    } on MissingPluginException {
+      throw StateError(
+        'PDF export is not available in this installation. Your notes are unchanged. Use text or Word for now.',
+      );
+    } on PlatformException catch (e) {
+      throw StateError(
+        'Could not create PDF (${e.code}). Your notes are unchanged. Try text or Word; include this code if you report it.',
+      );
+    }
     if (!await file.exists() || await file.length() == 0)
       throw StateError('PDF could not be created.');
   }

@@ -126,7 +126,7 @@ class _FieldContextCardState extends State<FieldContextCard> {
       builder: (c) => AlertDialog(
         title: const Text('Save your location now?'),
         content: const Text(
-          'This saves where the phone is now, not where an older recording was made. Used only for this note on this phone. No background tracking or automatic upload.',
+          'This saves where the phone is now, not where an older recording was made. Saved only with this note. The phone system location service may use the internet to find village/place names. No background tracking or automatic recording upload.',
         ),
         actions: [
           TextButton(
@@ -302,11 +302,25 @@ class _FieldContextCardState extends State<FieldContextCard> {
             ),
             const Divider(),
             Text(
-              n.placeLabel.isEmpty ? 'Place' : n.placeLabel,
+              n.placeLabel.isNotEmpty
+                  ? n.placeLabel
+                  : p?.resolvedPlace.isNotEmpty == true
+                  ? p!.resolvedPlace
+                  : 'Place name not found',
               style: FnText.title,
             ),
             if (n.placeLabel.isNotEmpty)
-              const Text('Your place label', style: FnText.caption),
+              const Text('Your place label', style: FnText.caption)
+            else if (p?.resolvedPlace.isNotEmpty == true)
+              const Text(
+                'Phone-suggested place - check village and area',
+                style: FnText.caption,
+              )
+            else
+              const Text(
+                'Add a village or place name below. A GPS fix alone does not name the village.',
+                style: FnText.caption,
+              ),
             const SizedBox(height: 8),
             if (p == null)
               const Text('No measured location saved.')

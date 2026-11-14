@@ -7,10 +7,12 @@ class FieldLocation {
     required this.measuredAt,
     required this.savedAt,
     this.approximate = false,
+    this.resolvedPlace = '',
   });
   final double latitude, longitude, accuracyMeters;
   final DateTime measuredAt, savedAt;
   final bool approximate;
+  final String resolvedPlace;
   bool get valid =>
       latitude.isFinite &&
       longitude.isFinite &&
@@ -34,6 +36,7 @@ class FieldLocation {
     'measuredAt': measuredAt.toIso8601String(),
     'savedAt': savedAt.toIso8601String(),
     'approximate': approximate,
+    'resolvedPlace': resolvedPlace,
   };
   static FieldLocation? fromJson(Object? value) {
     try {
@@ -45,6 +48,9 @@ class FieldLocation {
         measuredAt: DateTime.parse(j['measuredAt'] as String),
         savedAt: DateTime.parse(j['savedAt'] as String),
         approximate: j['approximate'] == true,
+        resolvedPlace: j['resolvedPlace'] is String
+            ? j['resolvedPlace'] as String
+            : '',
       );
       return p.valid ? p : null;
     } catch (_) {

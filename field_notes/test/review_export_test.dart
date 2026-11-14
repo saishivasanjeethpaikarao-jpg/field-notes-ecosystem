@@ -32,9 +32,23 @@ void main() {
         ),
       );
       await t.pumpAndSettle();
+      await t.scrollUntilVisible(
+        find.text('Draft transcript'),
+        120,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
+      await t.pumpAndSettle();
       await t.enterText(find.byType(TextField).first, 'Changed');
       await t.pump();
-      await t.scrollUntilVisible(find.text('Export / WhatsApp'), 80, scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.restorationId != 'editable'));
+      await t.scrollUntilVisible(
+        find.text('Export / WhatsApp'),
+        80,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
       await t.tap(find.text('Export / WhatsApp'));
       await t.pumpAndSettle();
       expect(find.text('Save edits before sharing?'), findsOneWidget);
@@ -42,7 +56,13 @@ void main() {
       await t.pumpAndSettle();
       expect(exports, 0);
       expect(note.transcript, 'Original');
-      await t.scrollUntilVisible(find.text('Export / WhatsApp'), 80, scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.restorationId != 'editable'));
+      await t.scrollUntilVisible(
+        find.text('Export / WhatsApp'),
+        80,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
       await t.tap(find.text('Export / WhatsApp'));
       await t.pumpAndSettle();
       await t.tap(find.text('Save and continue'));
@@ -51,7 +71,13 @@ void main() {
       expect(note.transcript, 'Original');
       expect(find.text('Changed'), findsOneWidget);
       fail = false;
-      await t.scrollUntilVisible(find.text('Export / WhatsApp'), 80, scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.restorationId != 'editable'));
+      await t.scrollUntilVisible(
+        find.text('Export / WhatsApp'),
+        80,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
       await t.tap(find.text('Export / WhatsApp'));
       await t.pumpAndSettle();
       await t.tap(find.text('Save and continue'));

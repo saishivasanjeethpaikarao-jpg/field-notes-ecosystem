@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../whisper_models.dart';
 import '../fn_theme.dart';
+import '../permission_setup.dart';
 
 /// The Settings tab: real, working preferences only - no placeholder
 /// sections. Today that is transcription (provider choice + model download).
@@ -293,6 +294,19 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [
+          ListTile(
+            leading: const Icon(
+              Icons.security_outlined,
+              color: FnColors.primary,
+            ),
+            title: const Text('Phone permissions'),
+            subtitle: const Text(
+              'Microphone, location and recording notifications',
+            ),
+            onTap: () => Navigator.of(context).push<void>(
+              MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
+            ),
+          ),
           if (onOpenAccount != null) ...[
             _GroupLabel('App account'),
             _SettingsGroup(
@@ -437,7 +451,7 @@ class SettingsPage extends StatelessWidget {
           _SettingsGroup(
             children: const [
               ListTile(
-                title: Text('Field Notes 1.10.0', style: FnText.body),
+                title: Text('Field Notes', style: FnText.body),
                 subtitle: Text('Made for family.'),
               ),
               Padding(

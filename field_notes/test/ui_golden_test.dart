@@ -154,6 +154,11 @@ void main() {
       state.debugConfigureCloud(endpoint: 'https://test', token: 'fake');
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.byIcon(Icons.graphic_eq)),
+        alignment: 0.5,
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.graphic_eq));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Gemini - non-sensitive professional speech'));
@@ -216,6 +221,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Pause remaining transcription'), findsOneWidget);
     expect(find.textContaining('Transcription is off'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Check or resume speech job'),
+      100,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.restorationId != 'editable',
+      ),
+    );
     expect(find.text('Check or resume speech job'), findsOneWidget);
     expect(find.text('Transcribe now'), findsNothing);
     await expectLater(
@@ -243,6 +255,11 @@ void main() {
       100,
       scrollable: find.byType(Scrollable).last,
     );
+    await Scrollable.ensureVisible(
+      tester.element(find.byIcon(Icons.graphic_eq)),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.graphic_eq));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -353,6 +370,11 @@ void main() {
       find.byType(MaterialApp),
       matchesGoldenFile('settings_main.png'),
     );
+    await Scrollable.ensureVisible(
+      tester.element(find.byIcon(Icons.graphic_eq)),
+      alignment: 0.5,
+    );
+    await tester.pumpAndSettle();
     await tester.tap(find.byIcon(Icons.graphic_eq));
     await tester.pumpAndSettle();
     expect(
@@ -376,6 +398,11 @@ void main() {
       await tester.pumpWidget(app(const NotesHomePage(debugNotes: [])));
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings_outlined));
+      await tester.pumpAndSettle();
+      await Scrollable.ensureVisible(
+        tester.element(find.byIcon(Icons.graphic_eq)),
+        alignment: 0.5,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.graphic_eq));
       await tester.pumpAndSettle();
@@ -522,14 +549,25 @@ void main() {
     );
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Speaker labels'));
-    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.text('Conversation'),
+      150,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.restorationId != 'editable',
+      ),
+    );
+    await tester.scrollUntilVisible(
+      find.text('Add speaker labels'),
+      100,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.restorationId != 'editable',
+      ),
+    );
+    expect(find.text('Add speaker labels'), findsOneWidget);
     await expectLater(
       find.byType(MaterialApp),
       matchesGoldenFile('note_speakers_sheet.png'),
     );
-    await tester.tap(find.byTooltip('Close'));
-    await tester.pumpAndSettle();
 
     await tester.pumpWidget(const SizedBox());
     dir.deleteSync(recursive: true);

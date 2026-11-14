@@ -11,11 +11,32 @@ import android.os.ParcelFileDescriptor;
 import java.io.File;
 import java.io.FileOutputStream;
 import ai.arena.fieldnotes.pdf.NativePdfWriter;
+import ai.arena.fieldnotes.pdf.NativePdfExport;
 
 @RunWith(AndroidJUnit4.class)
 public class PdfExportTest {
     private String repeat(String s,int n) { StringBuilder b=new StringBuilder(); for(int i=0;i<n;i++) b.append(s); return b.toString(); }
 
+    @Test
+    public void testRealExportBoundaryCacheAndPhotos() throws Exception {
+        android.content.Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File f=new File(c.getCacheDir(),"exports/channel-export.pdf");
+        String result=NativePdfExport.create(c,f.getPath(),"NOTES\nFindings: Leaf spots reported, no diagnosis.\nపత్తి ఆకులు\nफसल की जाँच",java.util.Collections.emptyList(),"fonts/");
+        assertEquals(f.getCanonicalPath(),result);assertTrue(f.length()>1000);
+        ParcelFileDescriptor fd=ParcelFileDescriptor.open(f,ParcelFileDescriptor.MODE_READ_ONLY);
+        PdfRenderer r=new PdfRenderer(fd);assertEquals(1,r.getPageCount());r.close();fd.close();
+    }
+    @Test
+    public void testExportBoundaryRejectsOutsideCacheAndMissingPhoto() throws Exception {
+        android.content.Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        try { NativePdfExport.create(c,new File(c.getFilesDir(),"not-cache.pdf").getPath(),"test",java.util.Collections.emptyList(),"fonts/");fail("must reject"); }
+        catch(IllegalArgumentException expected){assertEquals("PDF_OUTPUT_PATH",expected.getMessage());}
+        java.util.Map<String,String> photo=new java.util.HashMap<>();photo.put("path",new File(c.getFilesDir(),"missing-photo.png").getPath());
+        File f=new File(c.getCacheDir(),"missing-photo.pdf");
+        try { NativePdfExport.create(c,f.getPath(),"test",java.util.Collections.singletonList(photo),"fonts/");fail("must reject"); }
+        catch(IllegalArgumentException expected){assertEquals("PDF_PHOTO_UNAVAILABLE",expected.getMessage());}
+        assertFalse(f.exists());
+    }
     @Test
     public void testAttachedImagePage() throws Exception {
         android.content.Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();

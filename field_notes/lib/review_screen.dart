@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'fn_theme.dart';
 import 'pages/field_context_card.dart';
 import 'pages/speaker_card.dart';
+import 'pages/structured_notes_card.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -346,7 +347,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
     _snack('Reminder cancelled.');
   }
 
-  Future<void> _openNoteTools({required bool speakers}) async {
+  Future<void> _openNoteTools() async {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -369,10 +370,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      speakers ? 'Speaker labels' : 'Photos & place',
-                      style: FnText.heading,
-                    ),
+                    child: Text('Photos & place', style: FnText.heading),
                   ),
                   IconButton(
                     onPressed: () => Navigator.pop(c),
@@ -381,12 +379,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                   ),
                 ],
               ),
-              speakers
-                  ? SpeakerCard(note: widget.note, onSaved: widget.onSaved)
-                  : FieldContextCard(
-                      note: widget.note,
-                      onSaved: widget.onSaved,
-                    ),
+              FieldContextCard(note: widget.note, onSaved: widget.onSaved),
             ],
           ),
         ),
@@ -512,12 +505,22 @@ class _ReviewScreenState extends State<ReviewScreen> {
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
           children: [
             Text(
-              '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}',
+              n.noteTitle.isNotEmpty
+                  ? n.noteTitle
+                  : '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}',
               style: FnText.heading,
             ),
             const SizedBox(height: 4),
             Text(meta, style: FnText.caption),
             const SizedBox(height: 16),
+            StructuredNotesCard(
+              note: n,
+              onSaved: () async {
+                await widget.onSaved();
+                if (mounted) setState(() {});
+              },
+            ),
+            const SizedBox(height: 12),
             _SectionCard(
               title: 'Recording',
               // Bound to the actual file: never claim audio is kept when
@@ -547,26 +550,13 @@ class _ReviewScreenState extends State<ReviewScreen> {
                     side: const BorderSide(color: FnColors.sand),
                     backgroundColor: FnColors.card,
                   ),
-                  onPressed: () => _openNoteTools(speakers: false),
+                  onPressed: () => _openNoteTools(),
                   icon: const Icon(Icons.photo_camera_outlined, size: 18),
                   label: Text(
                     n.photos.isEmpty
                         ? 'Photos & place'
                         : 'Photos (${n.photos.length}) & place',
                   ),
-                ),
-                OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                    side: const BorderSide(color: FnColors.sand),
-                    backgroundColor: FnColors.card,
-                  ),
-                  onPressed: () => _openNoteTools(speakers: true),
-                  icon: const Icon(Icons.record_voice_over_outlined, size: 18),
-                  label: const Text('Speaker labels'),
                 ),
               ],
             ),
@@ -653,6 +643,14 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 child: Text(n.summary, style: FnText.body),
               ),
             ],
+            const SizedBox(height: 12),
+            SpeakerCard(
+              note: n,
+              onSaved: () async {
+                await widget.onSaved();
+                if (mounted) setState(() {});
+              },
+            ),
             if (_transcriptCtrl.text.isEmpty && !_canTranscribe) ...[
               const SizedBox(height: 12),
               _SectionCard(
@@ -712,7 +710,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                         const Padding(
                           padding: EdgeInsets.only(bottom: 8),
                           child: Text(
-                            'Speakers were not separated for this recording.',
+                            'Cloudflare text is kept as-is. Draft voice labels, when available, appear in Conversation above.',
                             style: FnText.caption,
                           ),
                         ),

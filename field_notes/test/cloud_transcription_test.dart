@@ -225,6 +225,14 @@ void main() {
       await tester.tap(find.byKey(const Key('note-card-existing-off')));
       await tester.pumpAndSettle();
       expect(find.text('Transcribe now'), findsNothing);
+      await tester.scrollUntilVisible(
+        find.textContaining('Transcription is off'),
+        100,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
+      await tester.pumpAndSettle();
       // Off-status shows guidance, never transcript content or a dead
       // transcribe action.
       expect(
@@ -251,6 +259,14 @@ void main() {
             );
           };
       await tester.tap(find.byKey(const Key('note-card-existing-off')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('Transcribe now'),
+        100,
+        scrollable: find.byWidgetPredicate(
+          (w) => w is Scrollable && w.restorationId != 'editable',
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Transcribe now'), findsOneWidget);
       await tester.runAsync(() async {

@@ -9,7 +9,7 @@ adb install -r -t "$APP"
 adb install -r -t "$TEST"
 mkdir -p ../../native-validation
 adb shell am instrument -w -r ai.arena.fieldnotes.pdfcheck.test/androidx.test.runner.AndroidJUnitRunner | tee ../../native-validation/instrumentation.txt
-grep -q 'OK (2 tests)' ../../native-validation/instrumentation.txt
+grep -q 'OK (4 tests)' ../../native-validation/instrumentation.txt
 if grep -E 'FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed' ../../native-validation/instrumentation.txt; then exit 1; fi
 for name in native-photo.png native-photo.pdf native-mixed.png; do
   adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat "files/$name" > "../../native-validation/$name"

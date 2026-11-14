@@ -34,6 +34,7 @@ abstract class FnText {
     color: FnColors.ink,
   );
   static const body = TextStyle(
+    fontFamilyFallback: ['NotoSansTelugu', 'NotoSansDevanagari'],
     fontSize: 14,
     height: 1.35,
     color: Color(0xFF4A544A),

@@ -4,9 +4,13 @@ on:
 jobs:
   native-pdf:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.47.9'
@@ -23,6 +27,29 @@ jobs:
           cd field_notes
           flutter pub get
           flutter build apk --config-only --debug
+      - name: Compile actual app native changes and merged microphone manifest
+        timeout-minutes: 12
+        working-directory: field_notes/android
+        run: |
+          ./gradlew :app:compileDebugKotlin :app:processDebugMainManifest -Ptarget-platform=android-arm64
+          python3 - <<'PYMANIFEST'
+          from pathlib import Path
+          import xml.etree.ElementTree as E
+          a='{http://schemas.android.com/apk/res/android}'
+          roots=list(Path('../build/app/intermediates').glob('merged_manifests/debug/**/AndroidManifest.xml'))+list(Path('../build/app/intermediates').glob('merged_manifest/debug/**/AndroidManifest.xml'))
+          assert roots, 'No actual merged app manifest'
+          tree=E.parse(roots[0]);root=tree.getroot()
+          permissions={x.get(a+'name') for x in root.findall('uses-permission')}
+          assert 'android.permission.FOREGROUND_SERVICE_MICROPHONE' in permissions
+          assert 'android.permission.RECORD_AUDIO' in permissions
+          assert 'android.permission.ACCESS_BACKGROUND_LOCATION' not in permissions
+          services=root.findall('application/service')
+          fg=next(x for x in services if x.get(a+'name')=='com.pravera.flutter_foreground_task.service.ForegroundService')
+          assert fg.get(a+'foregroundServiceType')=='microphone'
+          assert fg.get(a+'exported')=='false'
+          print('Actual app Kotlin compilation and microphone manifest gate passed')
+          PYMANIFEST
+
       - name: Enable emulator hardware acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules

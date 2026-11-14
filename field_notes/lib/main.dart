@@ -19,6 +19,8 @@ import 'dragonfly_transcription.dart';
 import 'local_whisper.dart';
 import 'local_audio_job.dart';
 import 'notifications.dart';
+import 'permission_setup.dart';
+import 'recording_service.dart';
 import 'pages/notes_page.dart';
 import 'pages/record_page.dart';
 import 'pages/settings_page.dart';
@@ -50,6 +52,8 @@ const kCloudEndpoint =
     'https://field-notes-transcribe.saishivasanjeethpaikarao.workers.dev';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+  FlutterForegroundTask.initCommunicationPort();
   FlutterForegroundTask.init(
     androidNotificationOptions: AndroidNotificationOptions(
       channelId: 'field_notes_recording',
@@ -451,6 +455,11 @@ class _NotesHomePageState extends State<NotesHomePage>
         'An interrupted photo could not be recovered. Open the note and add it again.',
       );
     }
+    if (mounted && await AppPermissions.needsSetup()) {
+      await Navigator.of(context).push<void>(
+        MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
+      );
+    }
     await retryCloudQueue();
     if (recovered != null) {
       _snack('Recovered a recording from before the app closed.');
@@ -466,7 +475,10 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   void _onTaskData(Object data) {
-    if (data == kStopRecordingButtonId) _onRecordPressed();
+    if (data == kStopRecordingButtonId &&
+        _recordingGuard.acceptsNotificationStop) {
+      _onRecordPressed();
+    }
   }
 
   @override
@@ -486,23 +498,7 @@ class _NotesHomePageState extends State<NotesHomePage>
     super.dispose();
   }
 
-  Future<bool> _startForegroundService() async {
-    // Keeps the recorder alive when the screen locks or the app is
-    // backgrounded (pocket recording). Shows a persistent notification.
-    try {
-      await FlutterForegroundTask.startService(
-        notificationTitle: 'Field Notes is recording',
-        notificationText: 'Recording continues while the phone is locked.',
-        notificationButtons: const [
-          NotificationButton(id: kStopRecordingButtonId, text: 'Stop & save'),
-        ],
-        callback: recordingTaskCallback,
-      );
-      return true;
-    } catch (_) {
-      return false;
-    }
-  }
+  Future<bool> _startForegroundService() => startRecordingService();
 
   /// Every recorder-button press funnels through here. Transitional states
   /// swallow extra presses; a stop pressed while starting is remembered.
@@ -526,17 +522,20 @@ class _NotesHomePageState extends State<NotesHomePage>
     setState(() {}); // immediate "Starting" feedback on the first press
     var captureLive = false;
     try {
-      final mic = await Permission.microphone.request();
+      final mic = await AppPermissions.requestOnce(Permission.microphone);
       if (!mic.isGranted) {
         _recordingGuard.startAborted();
         if (mounted) setState(() {});
-        _snack('Microphone permission is needed to record.');
+        _snack(
+          'Microphone access is off. Allow it in phone Settings > Apps > Field Notes > Permissions.',
+        );
         return;
       }
-      final notif = await Permission.notification.request();
+      final notif = await AppPermissions.requestOnce(Permission.notification);
       if (!notif.isGranted) {
-        // Recording still works; the foreground-service notification just
-        // stays hidden on Android 13+. Continue anyway.
+        _snack(
+          'Notifications are off. Recording controls may be hidden. You can allow notifications in phone settings.',
+        );
       }
       final dir = await getApplicationDocumentsDirectory();
       // WAV 16 kHz mono: playable everywhere and directly transcribable
@@ -585,7 +584,11 @@ class _NotesHomePageState extends State<NotesHomePage>
       _elapsedSec = 0;
       _timer?.cancel();
       _timer = Timer.periodic(const Duration(seconds: 1), (_) {
-        setState(() => _elapsedSec++);
+        if (mounted && _startedAt != null)
+          setState(
+            () =>
+                _elapsedSec = DateTime.now().difference(_startedAt!).inSeconds,
+          );
       });
       _recordingGuard.startCompleted();
       setState(() {
@@ -1086,6 +1089,7 @@ class _NotesHomePageState extends State<NotesHomePage>
       ),
     );
     if (save == null) return;
+    var stage = 'create';
     try {
       final files = await createNoteExport(
         notes,
@@ -1093,6 +1097,7 @@ class _NotesHomePageState extends State<NotesHomePage>
         await getTemporaryDirectory(),
       );
       if (save) {
+        stage = 'save';
         final f = files.single;
         final ext = f.path.split('.').last;
         final path = await FilePicker.platform.saveFile(
@@ -1104,6 +1109,7 @@ class _NotesHomePageState extends State<NotesHomePage>
         );
         if (path != null) _snack('Export saved.');
       } else {
+        stage = 'share';
         await Share.shareXFiles(
           files
               .map(
@@ -1120,7 +1126,13 @@ class _NotesHomePageState extends State<NotesHomePage>
       }
     } catch (e) {
       _snack(
-        e is StateError ? e.message.toString() : 'Could not export this format. Your notes are unchanged. Try another format.',
+        e is StateError
+            ? e.message.toString()
+            : 'Could not $stage ${format.name.toUpperCase()}. Your notes are unchanged. ${stage == "share"
+                  ? "Try Export > Save file, then attach the saved document in WhatsApp."
+                  : stage == "save"
+                  ? "Try Export > Share, or choose another folder."
+                  : "Try text export; report the format and this step if it repeats."}',
       );
     }
   }
@@ -1532,7 +1544,7 @@ class _NotesHomePageState extends State<NotesHomePage>
     if ((_providerId == 'cloud' || _providerId == 'gemini') && !silent) {
       // Android 13+ asks once; the app fully works without the grant.
       try {
-        await Permission.notification.request();
+        await AppPermissions.requestOnce(Permission.notification);
       } catch (_) {}
     }
     if (_cloudStates[n.id] == 'pending' && !silent) {

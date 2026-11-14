@@ -300,6 +300,7 @@ void main() {
     await tester.tap(find.byKey(const Key('note-card-u1')));
     await tester.pumpAndSettle();
     expect(find.text('Field visit note'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Draft transcript'),120, scrollable:find.byWidgetPredicate((w)=>w is Scrollable && w.restorationId!='editable'));
     await tester.enterText(
         find.byType(TextField).first, 'original words, edited');
     await tester.pumpAndSettle();

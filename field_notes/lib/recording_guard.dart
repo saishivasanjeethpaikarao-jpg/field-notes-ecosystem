@@ -14,6 +14,9 @@ enum RecordPhase { idle, starting, recording, stopping }
 
 class RecordingGuard {
   RecordPhase phase = RecordPhase.idle;
+
+  bool get acceptsNotificationStop =>
+      phase == RecordPhase.recording || phase == RecordPhase.starting;
   bool _stopRequestedDuringStart = false;
 
   /// A press from [RecordPhase.idle]. True only for the caller that owns

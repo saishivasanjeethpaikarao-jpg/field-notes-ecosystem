@@ -8,6 +8,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:geolocator/geolocator.dart';
 
 import 'note.dart';
+import 'place_lookup.dart';
+import 'permission_setup.dart';
+
+import 'package:permission_handler/permission_handler.dart' as permissions;
 
 /// Copies picked/camera photos into app-owned storage. Re-encoding strips EXIF,
 /// including hidden GPS. Gallery/camera originals are never changed/deleted.
@@ -112,8 +116,10 @@ Future<FieldLocation> captureFieldLocation() async {
   if (!await Geolocator.isLocationServiceEnabled())
     throw StateError('Turn on Location on this phone, then try again.');
   var permission = await Geolocator.checkPermission();
-  if (permission == LocationPermission.denied)
-    permission = await Geolocator.requestPermission();
+  if (permission == LocationPermission.denied) {
+    await AppPermissions.requestOnce(permissions.Permission.locationWhenInUse);
+    permission = await Geolocator.checkPermission();
+  }
   if (permission == LocationPermission.denied ||
       permission == LocationPermission.deniedForever)
     throw StateError(
@@ -139,5 +145,14 @@ Future<FieldLocation> captureFieldLocation() async {
     throw StateError(
       'The phone returned an old or invalid location. Nothing was replaced; try again outdoors or add a place name.',
     );
-  return result;
+  final place = await lookupPlace(result.latitude, result.longitude);
+  return FieldLocation(
+    latitude: result.latitude,
+    longitude: result.longitude,
+    accuracyMeters: result.accuracyMeters,
+    measuredAt: result.measuredAt,
+    savedAt: result.savedAt,
+    approximate: result.approximate,
+    resolvedPlace: place,
+  );
 }

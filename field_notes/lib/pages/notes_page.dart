@@ -59,6 +59,14 @@ class _NotesPageState extends State<NotesPage> {
         .where(
           (n) =>
               n.transcript.toLowerCase().contains(q) ||
+              [
+                n.noteTitle,
+                n.findings,
+                n.observations,
+                n.followUps,
+                n.placeLabel,
+                n.location?.resolvedPlace ?? '',
+              ].any((v) => v.toLowerCase().contains(q)) ||
               n.details.toLowerCase().contains(q) ||
               n.type.toLowerCase().contains(q) ||
               DateFormat('d MMM yyyy')
@@ -72,12 +80,10 @@ class _NotesPageState extends State<NotesPage> {
   /// A title the user recognizes the note by: the first words of the
   /// transcript when there is one, the note type and time otherwise.
   String _titleFor(Note n) {
-    if (n.summary.isNotEmpty) return n.summary;
-    if (n.transcript.isNotEmpty) {
-      final words = n.transcript.trim().split(RegExp(r'\s+'));
-      final head = words.take(7).join(' ');
-      return words.length > 7 ? '$head...' : head;
-    }
+    if (n.noteTitle.isNotEmpty) return n.noteTitle;
+    if (n.placeLabel.isNotEmpty) return n.placeLabel;
+    if (n.location?.resolvedPlace.isNotEmpty == true)
+      return n.location!.resolvedPlace;
     return '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}';
   }
 
@@ -118,7 +124,13 @@ class _NotesPageState extends State<NotesPage> {
       if (n.isEdited) 'Edited',
       if (n.reviewed) 'Reviewed',
     ];
-    final snippet = n.speechProgress.isNotEmpty
+    final snippet = n.findings.isNotEmpty
+        ? n.findings
+        : n.observations.isNotEmpty
+        ? n.observations
+        : n.followUps.isNotEmpty
+        ? n.followUps
+        : n.speechProgress.isNotEmpty
         ? n.speechProgress
         : n.transcript.isNotEmpty
         ? n.transcript

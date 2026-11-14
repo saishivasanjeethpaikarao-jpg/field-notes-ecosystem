@@ -4,6 +4,18 @@ import 'package:field_notes/recording_guard.dart';
 
 void main() {
   group('RecordingGuard', () {
+    test('stale notification Stop never authorizes a new recording', () {
+      final g = RecordingGuard();
+      expect(g.acceptsNotificationStop, isFalse);
+      g.beginStart();
+      expect(g.acceptsNotificationStop, isTrue);
+      g.startCompleted();
+      expect(g.acceptsNotificationStop, isTrue);
+      g.requestStop();
+      expect(g.acceptsNotificationStop, isFalse);
+      g.stopCompleted();
+      expect(g.acceptsNotificationStop, isFalse);
+    });
     test('a start owns the operation; further presses are ignored', () {
       final g = RecordingGuard();
       expect(g.beginStart(), isTrue);
