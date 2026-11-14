@@ -184,4 +184,25 @@ void main() {
     expect((await next.transcribe(f.path)).error, contains('original account'));
     expect(calls, 1);
   });
+  test(
+    'explicit no-upload quota pause keeps same recording retryable',
+    () async {
+      final f = await sparseWav(dir, 16000);
+      final paths = <String>[];
+      DragonflyTranscriptionProvider.debugRequest = (path, h, b) async {
+        paths.add(path);
+        if (paths.length == 1)
+          return {
+            'status': 'paused-before-upload',
+            'error': 'Capacity paused. No audio sent to Hugging Face.',
+          };
+        return {'status': 'pending'};
+      };
+      expect((await p().transcribe(f.path)).error, contains('Capacity paused'));
+      expect(await f.exists(), true);
+      await p().transcribe(f.path);
+      await p().transcribe(f.path);
+      expect(paths, ['transcribe', 'transcribe', 'status']);
+    },
+  );
 }

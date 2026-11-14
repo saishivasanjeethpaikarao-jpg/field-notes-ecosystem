@@ -208,6 +208,15 @@ class DragonflyTranscriptionProvider implements TranscriptionProvider {
           speakersSeparated: false,
         );
       }
+      if (status == 'paused-before-upload') {
+        // Only this explicit pre-upload refusal makes a retry safe. Unknown/sent jobs remain status-only.
+        job['state'] = 'ready';
+        job['error'] = data['error'];
+        await save(job);
+        return fail(
+          data['error'] as String? ?? 'Dragonfly free capacity is paused. Keep this recording and retry later.',
+        );
+      }
       if (status == 'pending') {
         job['state'] = 'pending';
         await save(job);

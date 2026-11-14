@@ -16,7 +16,24 @@ void main() {
         t.view.physicalSize = Size(width * 3.0, 2532);
         t.view.devicePixelRatio = 3;
         addTearDown(t.view.reset);
-        final fonts = '/tmp/flutter/bin/cache/artifacts/material_fonts';
+        String findFonts() {
+          var folder = File(Platform.resolvedExecutable).parent;
+          final roots = <String>[
+            if (Platform.environment['FLUTTER_ROOT'] != null)
+              Platform.environment['FLUTTER_ROOT']!,
+          ];
+          for (var i = 0; i < 12; i++) {
+            roots.add(folder.path);
+            folder = folder.parent;
+          }
+          for (final root in roots) {
+            final path = '$root/bin/cache/artifacts/material_fonts';
+            if (File('$path/Roboto-Regular.ttf').existsSync()) return path;
+          }
+          throw StateError('Flutter material fonts not found');
+        }
+
+        final fonts = findFonts();
         await (FontLoader('Roboto')..addFont(
               Future.value(
                 File('$fonts/Roboto-Regular.ttf')
