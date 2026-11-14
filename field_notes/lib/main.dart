@@ -347,6 +347,9 @@ class _NotesHomePageState extends State<NotesHomePage>
     // on next launch instead.
     FlutterForegroundTask.addTaskDataCallback(_onTaskData);
     WidgetsBinding.instance.addObserver(this);
+    _appAccount.addListener(_identityChanged);
+    _googleCalendar.addListener(_identityChanged);
+    if (widget.debugNotes == null) _restoreIdentity();
     if (widget.debugNotes != null) {
       _notes = widget.debugNotes!;
       _recording = widget.debugRecording;
@@ -358,6 +361,19 @@ class _NotesHomePageState extends State<NotesHomePage>
     } else {
       _initNotes();
     }
+  }
+
+  void _identityChanged() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _restoreIdentity() async {
+    try {
+      await _appAccount.initialize();
+    } catch (_) {
+      if (mounted) setState(() {});
+    }
+    if (kGoogleCalendarConfigured) await _googleCalendar.restore();
   }
 
   Future<void> _initNotes() async {
@@ -439,6 +455,10 @@ class _NotesHomePageState extends State<NotesHomePage>
 
   @override
   void dispose() {
+    _appAccount.removeListener(_identityChanged);
+    _googleCalendar.removeListener(_identityChanged);
+    _appAccount.dispose();
+    _googleCalendar.dispose();
     FlutterForegroundTask.removeTaskDataCallback(_onTaskData);
     WidgetsBinding.instance.removeObserver(this);
     for (final t in _pendingRetryTimers.values) {
@@ -2210,7 +2230,13 @@ class _NotesHomePageState extends State<NotesHomePage>
           ),
           SettingsPage(
             onOpenAccount: kAppAccountConfigured ? _openAccount : null,
-            accountEmail: _appAccount.email ?? '',
+            accountEmail: _appAccount.isSignedIn
+                ? _appAccount.displayIdentity
+                : '',
+            accountRestoring:
+                widget.debugNotes == null && !_appAccount.initialized,
+            googleRestoring: _googleCalendar.restoring,
+            googleStatus: _googleCalendar.status,
             profileName: _profileName,
             profileLanguages: _profileLanguages,
             onSaveProfile: _saveProfile,

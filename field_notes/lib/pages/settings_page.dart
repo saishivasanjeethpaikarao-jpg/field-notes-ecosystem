@@ -11,6 +11,9 @@ class SettingsPage extends StatelessWidget {
     this.profileName = '',
     this.onOpenAccount,
     this.accountEmail = '',
+    this.accountRestoring = false,
+    this.googleRestoring = false,
+    this.googleStatus = '',
     this.profileLanguages = const [],
     this.onSaveProfile,
     required this.providerId,
@@ -39,6 +42,8 @@ class SettingsPage extends StatelessWidget {
   final String profileName;
   final VoidCallback? onOpenAccount;
   final String accountEmail;
+  final bool accountRestoring, googleRestoring;
+  final String googleStatus;
   final List<String> profileLanguages;
 
   /// Persists name + languages. Null hides the profile card (tests that do
@@ -295,7 +300,9 @@ class SettingsPage extends StatelessWidget {
                 ListTile(
                   leading: const Icon(Icons.account_circle_outlined),
                   title: Text(
-                    accountEmail.isEmpty
+                    accountRestoring
+                        ? 'Restoring sign-in...'
+                        : accountEmail.isEmpty
                         ? 'Sign in to Field Notes'
                         : accountEmail,
                   ),
@@ -377,12 +384,18 @@ class SettingsPage extends StatelessWidget {
                   ),
                   title: const Text('Google Calendar', style: FnText.body),
                   subtitle: Text(
-                    googleEmail.isEmpty
-                        ? 'Not connected'
+                    googleRestoring
+                        ? 'Restoring connection...'
+                        : googleEmail.isEmpty
+                        ? (googleStatus.isEmpty
+                              ? 'Not connected'
+                              : googleStatus)
                         : 'Connected as $googleEmail',
                   ),
                   trailing: TextButton(
-                    onPressed: googleEmail.isEmpty
+                    onPressed: googleRestoring
+                        ? null
+                        : googleEmail.isEmpty
                         ? (onGoogleConnect == null
                               ? null
                               : () => onGoogleConnect!())

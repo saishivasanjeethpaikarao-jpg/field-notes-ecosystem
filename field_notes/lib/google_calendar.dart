@@ -1,4 +1,7 @@
+import 'package:flutter/foundation.dart';
 import 'package:google_sign_in/google_sign_in.dart';
+import 'package:google_sign_in_platform_interface/google_sign_in_platform_interface.dart'
+    as platform;
 import 'package:googleapis/calendar/v3.dart' as cal;
 import 'package:extension_google_sign_in_as_googleapis_auth/extension_google_sign_in_as_googleapis_auth.dart';
 
@@ -90,7 +93,11 @@ class GoogleSignInSession {
   /// Google client configured.
   static bool get required => debugRequired ?? kGoogleServerClientId.isNotEmpty;
 
-  static Future<void> ensureInitialized() => _ready ??= _initialize();
+  static Future<void> ensureInitialized() =>
+      _ready ??= _initialize().catchError((Object e) {
+        _ready = null;
+        throw e;
+      });
 
   static Future<void> _initialize() async {
     final nonce = await DeviceConnection().proofHash();
@@ -146,32 +153,135 @@ class GoogleSignInSession {
 /// Sign-in + dedicated-calendar access behind [kGoogleCalendarConfigured].
 /// Platform behaviour cannot be unit-tested here; on-device verification
 /// happens after the console configuration lands.
-class GoogleCalendarConnector {
-  static final GoogleSignIn _signIn = GoogleSignIn.instance;
+/// Only non-secret account identifiers are saved. Google Play services owns
+/// tokens and refresh. Never use attemptLightweightAuthentication here: the
+/// Android implementation may show an account chooser during app startup.
+class CalendarIdentity {
+  const CalendarIdentity(this.id, this.email);
+  final String id, email;
+}
 
-  GoogleSignInAccount? _account;
+class GoogleCalendarConnector extends ChangeNotifier {
+  GoogleCalendarConnector({
+    this.prepare,
+    this.authorize,
+    this.selectAccount,
+    this.disconnectGoogle,
+  });
+  final Future<void> Function()? prepare;
+  final Future<String?> Function(CalendarIdentity, bool)? authorize;
+  final Future<CalendarIdentity> Function()? selectAccount;
+  final Future<void> Function()? disconnectGoogle;
+  static const savedAccountKey = 'field-notes-calendar-connected-account-v1';
+  static const savedEmailKey = 'field-notes-calendar-connected-email-v1';
+  static final GoogleSignIn _signIn = GoogleSignIn.instance;
+  CalendarIdentity? _account;
+  bool restoring = false, _disposed = false;
+  String status = '';
+  int _generation = 0;
+  Future<void>? _restoration;
+  Future<void> _writes = Future<void>.value();
+  Future<void> _persist(Future<void> Function() action) {
+    final next = _writes.then((_) => action());
+    _writes = next.catchError((Object _) {});
+    return next;
+  }
 
   String? get connectedEmail => _account?.email;
   String? get connectedAccountId => _account?.id;
   bool get isConnected => _account != null;
+  void _emit() {
+    if (!_disposed) notifyListeners();
+  }
 
-  /// Interactive connect: account picker + scope consent. User cancellation
-  /// is a failure with a calm message, not a crash.
+  Future<String?> _token(
+    CalendarIdentity account, {
+    required bool prompt,
+  }) async {
+    if (authorize != null) return authorize!(account, prompt);
+    final result = await platform.GoogleSignInPlatform.instance
+        .clientAuthorizationTokensForScopes(
+          platform.ClientAuthorizationTokensForScopesParameters(
+            request: platform.AuthorizationRequestDetails(
+              scopes: const [kGoogleCalendarScope],
+              userId: account.id,
+              email: account.email,
+              promptIfUnauthorized: prompt,
+            ),
+          ),
+        );
+    return result?.accessToken;
+  }
+
+  Future<void> restore() =>
+      _restoration ??= _restoreSaved().whenComplete(() => _restoration = null);
+  Future<void> _restoreSaved() async {
+    if (_disposed) return;
+    restoring = true;
+    _emit();
+    final generation = _generation;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final id = prefs.getString(savedAccountKey),
+          email = prefs.getString(savedEmailKey);
+      if (id == null || email == null) return;
+      final account = CalendarIdentity(id, email);
+      await (prepare?.call() ?? GoogleSignInSession.ensureInitialized());
+      final token = await _token(account, prompt: false);
+      if (generation != _generation || _disposed) return;
+      if (token != null) {
+        _account = account;
+        status = '';
+      } else {
+        _account = null;
+        status = 'Reconnect Calendar to renew permission. Your calendar and events are kept.';
+      }
+    } catch (_) {
+      if (generation == _generation && !_disposed) status = 'Could not restore Calendar now. Your saved connection is kept; try again when online.';
+    } finally {
+      restoring = false;
+      _emit();
+    }
+  }
+
   Future<GoogleCalendarResult> connect() async {
     try {
-      await GoogleSignInSession.ensureInitialized();
-      _account = await _signIn.authenticate(
-        scopeHint: const [kGoogleCalendarScope],
-      );
-      return GoogleCalendarResult.ok(connectedEmail: _account!.email);
-    } on GoogleSignInException catch (e) {
-      if (e.code == GoogleSignInExceptionCode.canceled) {
-        return const GoogleCalendarResult.failure(
-          'Sign-in was cancelled. Nothing was connected.',
+      final generation = ++_generation;
+      await (prepare?.call() ?? GoogleSignInSession.ensureInitialized());
+      final CalendarIdentity account;
+      if (selectAccount != null) {
+        account = await selectAccount!();
+      } else {
+        final google = await _signIn.authenticate(
+          scopeHint: const [kGoogleCalendarScope],
         );
+        account = CalendarIdentity(google.id, google.email);
       }
+      // A scope hint does not grant Calendar permission. Connect succeeds only
+      // once the exact dedicated-calendar scope is granted by the user.
+      if (await _token(account, prompt: true) == null)
+        throw StateError('Permission not granted');
+      if (generation != _generation || _disposed)
+        throw StateError('Connection changed');
+      final prefs = await SharedPreferences.getInstance();
+      await _persist(() async {
+        if (generation != _generation || _disposed)
+          throw StateError('Connection changed');
+        if (!await prefs.setString(savedEmailKey, account.email) ||
+            !await prefs.setString(savedAccountKey, account.id))
+          throw StateError('Could not save connection');
+      });
+      if (generation != _generation || _disposed)
+        throw StateError('Connection changed');
+      _account = account;
+      status = '';
+      _emit();
+      return GoogleCalendarResult.ok(connectedEmail: account.email);
+    } on GoogleSignInException catch (e) {
       return GoogleCalendarResult.failure(
-        'Could not connect to Google (${e.code.name}). Try again.',
+        e.code == GoogleSignInExceptionCode.canceled
+            ? 'Sign-in was cancelled. Nothing was connected.'
+            : 'Could not connect to Google. Try again.',
       );
     } catch (_) {
       return const GoogleCalendarResult.failure(
@@ -181,13 +291,25 @@ class GoogleCalendarConnector {
   }
 
   Future<void> disconnect() async {
+    _generation++;
     _account = null;
+    status = '';
+    final prefs = await SharedPreferences.getInstance();
+    await _persist(() async {
+      await prefs.remove(savedAccountKey);
+      await prefs.remove(savedEmailKey);
+    });
+    _emit();
     try {
-      await _signIn.disconnect();
-    } catch (_) {
-      // Local state is already cleared; a failed remote sign-out is not
-      // user-visible damage.
-    }
+      await (disconnectGoogle?.call() ?? _signIn.disconnect());
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    super.dispose();
   }
 
   /// Inserts the note's event into the app-created "Field Notes" calendar,
@@ -204,9 +326,9 @@ class GoogleCalendarConnector {
     }
     http.Client? client;
     try {
-      final auth = await account.authorizationClient.authorizeScopes(const [
-        kGoogleCalendarScope,
-      ]);
+      final token = await _token(account, prompt: true);
+      if (token == null) throw StateError('Calendar permission required');
+      final auth = GoogleSignInClientAuthorization(accessToken: token);
       client = auth.authClient(scopes: const [kGoogleCalendarScope]);
       if (_account?.id != account.id) {
         throw StateError('Google account changed; review again');

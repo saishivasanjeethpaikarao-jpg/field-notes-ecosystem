@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
@@ -34,15 +36,25 @@ class AppAccount extends ChangeNotifier {
     : _auth = auth; // Injectable Firebase test adapter.
   FirebaseAuth? _auth;
   Future<void>? _ready;
+  StreamSubscription<User?>? _changes;
+  bool initialized = false;
+  bool _disposed = false;
+  void _emit() {
+    if (!_disposed) notifyListeners();
+  }
+
+  bool get isSignedIn => user != null;
+  String get displayIdentity =>
+      email ?? user?.displayName ?? 'Signed in to Field Notes';
   bool busy = false;
   String? message;
   User? get user => _auth?.currentUser;
   String? get email {
     final current = user;
     if (current == null) return null;
-    if (current.email != null) return current.email;
+    if (current.email?.trim().isNotEmpty == true) return current.email;
     for (final provider in current.providerData) {
-      if (provider.email != null) return provider.email;
+      if (provider.email?.trim().isNotEmpty == true) return provider.email;
     }
     return null;
   }
@@ -51,23 +63,51 @@ class AppAccount extends ChangeNotifier {
   List<String> get providers =>
       user?.providerData.map((p) => p.providerId).toList() ?? [];
 
-  Future<void> initialize() => _ready ??= _initialize();
+  Future<void> initialize() => _ready ??= _initialize().catchError((Object e) {
+    _ready = null;
+    initialized = true;
+    message = errorText(e);
+    _emit();
+    throw e;
+  });
   Future<void> _initialize() async {
-    if (_auth != null) return;
-    if (!kAppAccountConfigured) {
-      throw StateError('App account service is not configured in this build.');
+    if (_auth == null) {
+      if (!kAppAccountConfigured) {
+        throw StateError(
+          'App account service is not configured in this build.',
+        );
+      }
+      final app = Firebase.apps.isEmpty
+          ? await Firebase.initializeApp(
+              options: const FirebaseOptions(
+                apiKey: kFirebaseApiKey,
+                appId: kFirebaseAppId,
+                messagingSenderId: kFirebaseSenderId,
+                projectId: kFirebaseProjectId,
+              ),
+            )
+          : Firebase.app();
+      _auth = FirebaseAuth.instanceFor(app: app);
     }
-    final app = Firebase.apps.isEmpty
-        ? await Firebase.initializeApp(
-            options: const FirebaseOptions(
-              apiKey: kFirebaseApiKey,
-              appId: kFirebaseAppId,
-              messagingSenderId: kFirebaseSenderId,
-              projectId: kFirebaseProjectId,
-            ),
-          )
-        : Firebase.app();
-    _auth = FirebaseAuth.instanceFor(app: app);
+    if (_disposed) return;
+    _changes = _auth!.userChanges().listen(
+      (_) {
+        _emit();
+      },
+      onError: (Object e) {
+        message = errorText(e);
+        _emit();
+      },
+    );
+    initialized = true;
+    _emit();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _changes?.cancel();
+    super.dispose();
   }
 
   static String errorText(Object error) {
@@ -97,7 +137,7 @@ class AppAccount extends ChangeNotifier {
     if (busy) return false;
     busy = true;
     message = null;
-    notifyListeners();
+    _emit();
     try {
       await initialize();
       message = await action();
@@ -107,7 +147,7 @@ class AppAccount extends ChangeNotifier {
       return false;
     } finally {
       busy = false;
-      notifyListeners();
+      _emit();
     }
   }
 

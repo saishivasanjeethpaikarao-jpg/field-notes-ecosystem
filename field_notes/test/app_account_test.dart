@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:field_notes/app_account.dart';
@@ -48,6 +50,9 @@ class TestCredential extends Fake implements UserCredential {
 class TestAuth extends Fake implements FirebaseAuth {
   TestUser? current;
   String? resetEmail, signinEmail;
+  final changes = StreamController<User?>.broadcast();
+  @override
+  Stream<User?> userChanges() => changes.stream;
   bool signedout = false;
   Object? error;
   @override

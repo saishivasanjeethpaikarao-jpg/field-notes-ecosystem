@@ -101,103 +101,130 @@ class _AccountPageState extends State<AccountPage> {
             'Signing in does not upload, sync or move recordings between accounts. Anyone using this app on this phone can see its saved notes. Family cloud access and Google Calendar need separate permission.',
           ),
           const SizedBox(height: 12),
-          const ExpansionTile(
-            title: Text('Using both sign-in methods'),
-            tilePadding: EdgeInsets.zero,
-            children: [
-              Text(
-                'Link the second method while signed in to use one app account. Separate signups create separate app accounts, even with the same email.',
-              ),
-            ],
-          ),
           const SizedBox(height: 24),
           if (logged) ...[
-            Text(a.email ?? 'Signed in', style: const TextStyle(fontSize: 20)),
-            Text(a.verified ? 'Email verified' : 'Email not verified'),
-            Text('Sign-in methods: ${a.providers.join(', ')}'),
-            Text('App account ID: ${a.user!.uid}'),
-            if (!a.verified && a.user?.email != null) ...[
-              TextButton(
-                onPressed: a.busy ? null : a.verifyEmail,
-                child: const Text('Send verification email'),
-              ),
-              TextButton(
-                onPressed: a.busy ? null : a.refresh,
-                child: const Text('I verified my email'),
-              ),
-            ],
-            if (!a.providers.contains('google.com'))
-              OutlinedButton(
-                onPressed: a.busy ? null : () => a.google(link: true),
-                child: const Text('Link Google sign-in'),
-              ),
-            TextField(
-              controller: password,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: InputDecoration(
-                labelText: a.providers.contains('password')
-                    ? 'Current Field Notes password (for account deletion)'
-                    : 'New Field Notes password (optional)',
-              ),
+            Text(
+              a.displayIdentity,
+              style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
             ),
-            if (!a.providers.contains('password') && a.user?.email != null)
-              OutlinedButton(
-                onPressed: a.busy || !a.verified
-                    ? null
-                    : () => a
-                          .linkPassword(password.text)
-                          .then((_) => password.clear()),
-                child: const Text('Add Field Notes password'),
-              ),
+            const SizedBox(height: 8),
+            Text(
+              a.providers.contains('google.com')
+                  ? 'Signed in with Google'
+                  : 'Signed in to Field Notes',
+            ),
+            const Text(
+              'Your sign-in stays saved on this phone. No recordings are uploaded by signing in.',
+            ),
+            const SizedBox(height: 16),
             TextButton(
               onPressed: a.busy ? null : () => _exit(),
               child: const Text('Sign out'),
             ),
-            TextButton(
-              onPressed: a.busy ? null : () => _exit(delete: true),
-              child: const Text('Delete app account'),
+            ExpansionTile(
+              title: const Text('Account options'),
+              tilePadding: EdgeInsets.zero,
+              children: [
+                if (!a.verified &&
+                    !a.providers.contains('google.com') &&
+                    a.user?.email != null) ...[
+                  TextButton(
+                    onPressed: a.busy ? null : a.verifyEmail,
+                    child: const Text('Send verification email'),
+                  ),
+                  TextButton(
+                    onPressed: a.busy ? null : a.refresh,
+                    child: const Text('I verified my email'),
+                  ),
+                ],
+                if (!a.providers.contains('google.com'))
+                  OutlinedButton(
+                    onPressed: a.busy ? null : () => a.google(link: true),
+                    child: const Text('Link Google sign-in'),
+                  ),
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: a.providers.contains('password')
+                        ? 'Current Field Notes password (for account deletion)'
+                        : 'New Field Notes password (optional)',
+                  ),
+                ),
+                if (!a.providers.contains('password') && a.user?.email != null)
+                  OutlinedButton(
+                    onPressed: a.busy || !a.verified
+                        ? null
+                        : () => a
+                              .linkPassword(password.text)
+                              .then((_) => password.clear()),
+                    child: const Text('Add Field Notes password'),
+                  ),
+
+                TextButton(
+                  onPressed: a.busy ? null : () => _exit(delete: true),
+                  child: const Text('Delete app account'),
+                ),
+              ],
             ),
+          ] else if (!a.initialized && a.busy) ...[
+            const Center(child: CircularProgressIndicator()),
           ] else ...[
-            TextField(
-              controller: email,
-              keyboardType: TextInputType.emailAddress,
-              autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Email address'),
+            FilledButton.icon(
+              onPressed: a.busy ? null : () => a.google(),
+              icon: const Icon(Icons.account_circle_outlined),
+              label: const Text('Continue with Google'),
             ),
             const SizedBox(height: 12),
-            TextField(
-              controller: password,
-              obscureText: true,
-              autocorrect: false,
-              enableSuggestions: false,
-              decoration: const InputDecoration(
-                labelText: 'Field Notes password',
-                helperText:
-                    'Not your Google password. Use at least 12 characters.',
-              ),
+            const Text(
+              'Sign in once. Your account stays saved when you close the app.',
             ),
             const SizedBox(height: 20),
-            FilledButton(
-              onPressed: a.busy ? null : _submit,
-              child: Text(create ? 'Create app account' : 'Sign in'),
-            ),
-            OutlinedButton(
-              onPressed: a.busy ? null : () => a.google(),
-              child: const Text('Continue with Google'),
-            ),
-            TextButton(
-              onPressed: a.busy ? null : () => setState(() => create = !create),
-              child: Text(
-                create
-                    ? 'Already have an account? Sign in'
-                    : 'Create an account',
-              ),
-            ),
-            TextButton(
-              onPressed: a.busy ? null : () => a.reset(email.text),
-              child: const Text('Forgot password?'),
+            ExpansionTile(
+              title: const Text('Use email and app password'),
+              tilePadding: EdgeInsets.zero,
+              children: [
+                TextField(
+                  controller: email,
+                  keyboardType: TextInputType.emailAddress,
+                  autocorrect: false,
+                  decoration: const InputDecoration(labelText: 'Email address'),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: password,
+                  obscureText: true,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: const InputDecoration(
+                    labelText: 'Field Notes password',
+                    helperText:
+                        'Not your Google password. Use at least 12 characters.',
+                  ),
+                ),
+                const SizedBox(height: 20),
+                FilledButton(
+                  onPressed: a.busy ? null : _submit,
+                  child: Text(create ? 'Create app account' : 'Sign in'),
+                ),
+
+                TextButton(
+                  onPressed: a.busy
+                      ? null
+                      : () => setState(() => create = !create),
+                  child: Text(
+                    create
+                        ? 'Already have an account? Sign in'
+                        : 'Create an account',
+                  ),
+                ),
+                TextButton(
+                  onPressed: a.busy ? null : () => a.reset(email.text),
+                  child: const Text('Forgot password?'),
+                ),
+              ],
             ),
           ],
           if (a.busy) const Center(child: CircularProgressIndicator()),

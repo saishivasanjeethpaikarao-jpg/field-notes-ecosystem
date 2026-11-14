@@ -11,7 +11,21 @@ import 'package:field_notes/pages/account_page.dart';
 import 'package:field_notes/pages/calendar_review.dart';
 import 'package:field_notes/google_calendar.dart';
 
-import 'app_account_test.dart' show TestAuth;
+import 'app_account_test.dart' show TestAuth, TestUser;
+
+import 'package:firebase_auth/firebase_auth.dart';
+
+class TestGoogleInfo extends Fake implements UserInfo {
+  @override
+  String get providerId => 'google.com';
+  @override
+  String get email => 'sample@example.invalid';
+}
+
+class GoogleTestUser extends TestUser {
+  @override
+  List<UserInfo> get providerData => [TestGoogleInfo()];
+}
 
 void main() {
   setUp(() async {
@@ -71,6 +85,8 @@ void main() {
           img.dispose();
         });
       }
+      await t.tap(find.text('Use email and app password'));
+      await t.pumpAndSettle();
       final pw = find.byType(TextField).last;
       await t.ensureVisible(pw);
       await t.tap(pw);
@@ -93,6 +109,47 @@ void main() {
       expect(leaving, isFalse);
       await t.pumpWidget(const SizedBox());
       a.dispose();
+    },
+  );
+  testWidgets(
+    'signed-in Google account is simple and hides advanced controls',
+    (t) async {
+      t.view.physicalSize = const Size(1080, 2400);
+      t.view.devicePixelRatio = 3;
+      addTearDown(t.view.reset);
+      final key = GlobalKey();
+      final account = AppAccount(auth: TestAuth()..current = GoogleTestUser());
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildFieldNotesTheme(fontFamily: 'Roboto'),
+          home: RepaintBoundary(
+            key: key,
+            child: AccountPage(
+              account: account,
+              beforeLeaving: () async => true,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Signed in with Google'), findsOneWidget);
+      expect(find.text('Email not verified'), findsNothing);
+      expect(find.textContaining('App account ID:'), findsNothing);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('Sign out'), findsOneWidget);
+      if (Platform.environment['FIELD_NOTES_CAPTURE'] == '1')
+        await t.runAsync(() async {
+          final img =
+              await (key.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary)
+                  .toImage(pixelRatio: 3);
+          final data = await img.toByteData(format: ui.ImageByteFormat.png);
+          File('/downloads/field-notes-account-signed-in-phone.png')
+              .writeAsBytesSync(data!.buffer.asUint8List());
+          img.dispose();
+        });
+      await t.pumpWidget(const SizedBox());
+      account.dispose();
     },
   );
   testWidgets('Calendar review phone visual', (t) async {
