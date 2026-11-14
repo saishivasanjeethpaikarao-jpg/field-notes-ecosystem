@@ -107,9 +107,12 @@ void main() {
         await t.runAsync(() async {
           final image = await boundary.toImage(pixelRatio: 1);
           final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-          await File(
-            '/downloads/dragonfly-additive-preparation/settings-inactive-$width.png',
-          ).writeAsBytes(bytes!.buffer.asUint8List());
+          final out = await Directory.systemTemp.createTemp(
+            'dragonfly-visual-',
+          );
+          await File('${out.path}/settings-inactive-$width.png')
+              .writeAsBytes(bytes!.buffer.asUint8List());
+          await out.delete(recursive: true);
         });
       },
     );
