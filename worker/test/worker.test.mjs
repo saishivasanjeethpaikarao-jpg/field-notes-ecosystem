@@ -1113,3 +1113,15 @@ test('Whisper timecodes pass through and survive idempotent retry without changi
  }
  assert.equal(calls,1);
 });
+
+
+test('owner console add uses explicit inline confirmation, not native dialog', async () => {
+  const response = await worker.fetch(new Request('https://worker.test/manage'), {}, {});
+  const html = await response.text();
+  assert(html.includes('Confirm family account'));
+  assert(html.includes("confirm.textContent='Confirm family account'"));
+  assert(!html.includes("confirm('Allow '"));
+  assert(html.includes("if(!admin){status.textContent='Sign in with the owner credential first.';return}"));
+  assert(html.includes("action:'add',email"));
+  assert(html.includes("confirm.disabled=true;cancel.disabled=true"));
+});
