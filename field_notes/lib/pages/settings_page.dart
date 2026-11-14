@@ -11,6 +11,7 @@ class SettingsPage extends StatelessWidget {
     super.key,
     this.profileName = '',
     this.onOpenAccount,
+    this.onGoogleSetup,
     this.accountEmail = '',
     this.accountRestoring = false,
     this.googleRestoring = false,
@@ -42,6 +43,7 @@ class SettingsPage extends StatelessWidget {
   /// Local profile (this phone only): shown on the notes home greeting.
   final String profileName;
   final VoidCallback? onOpenAccount;
+  final VoidCallback? onGoogleSetup;
   final String accountEmail;
   final bool accountRestoring, googleRestoring;
   final String googleStatus;
@@ -307,6 +309,18 @@ class SettingsPage extends StatelessWidget {
               MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
             ),
           ),
+          if (onGoogleSetup != null) ...[
+            _GroupLabel('Connection setup'),
+            ListTile(
+              leading: const Icon(Icons.login),
+              title: const Text('Google, cloud and Calendar'),
+              subtitle: const Text(
+                'Review sign-in and connect services together',
+              ),
+              onTap: onGoogleSetup,
+            ),
+            const SizedBox(height: 16),
+          ],
           if (onOpenAccount != null) ...[
             _GroupLabel('App account'),
             _SettingsGroup(

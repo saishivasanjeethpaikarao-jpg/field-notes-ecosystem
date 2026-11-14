@@ -190,8 +190,23 @@ class AppAccount extends ChangeNotifier {
     return GoogleAuthProvider.credential(idToken: proof.token);
   }
 
-  Future<bool> google({bool link = false}) => run(() async {
-    final credential = await _googleCredential();
+  Future<bool> google({
+    bool link = false,
+    String? selectedToken,
+    String? selectedEmail,
+  }) => run(() async {
+    if (selectedToken != null &&
+        isSignedIn &&
+        email?.toLowerCase() != selectedEmail?.toLowerCase()) {
+      throw StateError(
+        'A different app account is already signed in. Existing account was kept.',
+      );
+    }
+    if (selectedToken != null && isSignedIn)
+      return 'Existing Google account kept.';
+    final credential = selectedToken == null
+        ? await _googleCredential()
+        : GoogleAuthProvider.credential(idToken: selectedToken);
     if (link) {
       await user!.linkWithCredential(credential);
       return 'Google sign-in linked to this app account.';

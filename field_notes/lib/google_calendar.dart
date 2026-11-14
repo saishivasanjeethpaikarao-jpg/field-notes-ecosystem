@@ -88,6 +88,8 @@ class GoogleSignInSession {
   static Future<void>? _ready;
   static Future<String?> Function()? debugIdToken;
   static bool? debugRequired;
+  static Future<({String token, String id, String email})> Function()?
+  debugSetup;
 
   /// Identity sign-in is part of the cloud request only when this build has a
   /// Google client configured.
@@ -107,6 +109,21 @@ class GoogleSignInSession {
           : kGoogleServerClientId,
       nonce: nonce,
     );
+  }
+
+  /// One explicit chooser for app sign-in and the selected setup services.
+  /// The proof stays in memory; consumers must preserve the selected identity.
+  static Future<({String token, String id, String email})>
+  selectForSetup() async {
+    if (debugSetup != null) return debugSetup!();
+    await ensureInitialized();
+    final account = await GoogleSignIn.instance.authenticate();
+    final token = account.authentication.idToken;
+    if (token == null || token.isEmpty)
+      throw StateError(
+        'Google did not return sign-in proof. No services were connected.',
+      );
+    return (token: token, id: account.id, email: account.email);
   }
 
   /// Identity only: no Calendar scope is requested here. Returns the Google ID
@@ -244,12 +261,20 @@ class GoogleCalendarConnector extends ChangeNotifier {
     }
   }
 
-  Future<GoogleCalendarResult> connect() async {
+  Future<GoogleCalendarResult> connect({
+    CalendarIdentity? selectedIdentity,
+  }) async {
     try {
       final generation = ++_generation;
       await (prepare?.call() ?? GoogleSignInSession.ensureInitialized());
       final CalendarIdentity account;
-      if (selectAccount != null) {
+      if (selectedIdentity != null) {
+        if (_account != null && _account!.id != selectedIdentity.id)
+          throw StateError(
+            'A different Calendar account is already connected.',
+          );
+        account = selectedIdentity;
+      } else if (selectAccount != null) {
         account = await selectAccount!();
       } else {
         final google = await _signIn.authenticate(

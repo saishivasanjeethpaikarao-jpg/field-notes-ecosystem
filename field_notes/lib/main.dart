@@ -1,3 +1,7 @@
+import 'pages/google_setup_page.dart';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
 import 'notes_draft.dart';
 
 import 'dart:async';
@@ -218,9 +222,13 @@ class NotesHomePage extends StatefulWidget {
     @visibleForTesting this.debugRecording = false,
     @visibleForTesting this.debugPocketMode = true,
     @visibleForTesting this.debugInitialTab,
+    @visibleForTesting this.debugAppAccount,
+    @visibleForTesting this.debugCalendar,
   });
 
   final List<Note>? debugNotes;
+  final AppAccount? debugAppAccount;
+  final GoogleCalendarConnector? debugCalendar;
   final Directory? debugDirectory;
   final bool debugRecording;
   final bool debugPocketMode;
@@ -262,7 +270,7 @@ class _NotesHomePageState extends State<NotesHomePage>
   final RecordingGuard _recordingGuard = RecordingGuard();
 
   final _notifications = FieldNotesNotifications();
-  final _appAccount = AppAccount();
+  late final _appAccount = widget.debugAppAccount ?? AppAccount();
   final _pendingRetryTimers = <String, Timer>{};
   final _speechPauseGeneration = <String, int>{};
 
@@ -462,6 +470,12 @@ class _NotesHomePageState extends State<NotesHomePage>
       await Navigator.of(context).push<void>(
         MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
       );
+    }
+    if (mounted &&
+        kGoogleCalendarConfigured &&
+        (await SharedPreferences.getInstance()).getBool(googleSetupKey) !=
+            true) {
+      await _openGoogleSetup();
     }
     await retryCloudQueue();
     if (recovered != null) {
@@ -840,7 +854,66 @@ class _NotesHomePageState extends State<NotesHomePage>
     );
   }
 
-  final GoogleCalendarConnector _googleCalendar = GoogleCalendarConnector();
+  late final GoogleCalendarConnector _googleCalendar =
+      widget.debugCalendar ?? GoogleCalendarConnector();
+
+  String get _setupStatus =>
+      'App: ${_appAccount.email ?? "Not signed in"}\nCloud: ${_cloudConfigured
+          ? "Connected"
+          : _connectionState.isEmpty
+          ? "Not connected"
+          : _connectionState}\nCalendar: ${_googleCalendar.connectedEmail ?? "Not connected"}';
+
+  Future<void> _openGoogleSetup() async {
+    try {
+      await _appAccount.initialize();
+    } catch (_) {}
+    await _googleCalendar.restore();
+    if (!mounted) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => GoogleSetupPage(
+          initialStatus: _setupStatus,
+          connect: (cloud, calendar) async {
+            try {
+              final selected = await GoogleSignInSession.selectForSetup();
+              if (!mounted) return 'Setup stopped. Existing notes are kept.';
+              if ((_appAccount.isSignedIn &&
+                      _appAccount.email?.toLowerCase() !=
+                          selected.email.toLowerCase()) ||
+                  (calendar &&
+                      _googleCalendar.isConnected &&
+                      _googleCalendar.connectedAccountId != selected.id)) {
+                return 'You selected ${selected.email}, but another account is already connected. Nothing was switched. Keep that account or change it deliberately in Settings.\n$_setupStatus';
+              }
+              if (!await _appAccount.google(
+                selectedToken: selected.token,
+                selectedEmail: selected.email,
+              )) {
+                return '${_appAccount.message ?? "App sign-in did not finish."}\n$_setupStatus';
+              }
+              final keptCloud = cloud && _cloudConfigured;
+              if (cloud && !_cloudConfigured && mounted)
+                await _connectDevice(selectedIdToken: selected.token);
+              String calendarResult = '';
+              if (calendar && !_googleCalendar.isConnected && mounted) {
+                final result = await _googleCalendar.connect(
+                  selectedIdentity: CalendarIdentity(
+                    selected.id,
+                    selected.email,
+                  ),
+                );
+                if (!result.succeeded) calendarResult = '\n${result.error}';
+              }
+              return 'Selected account: ${selected.email}\n$_setupStatus$calendarResult${keptCloud ? "\nExisting cloud connection kept; its account was not rechecked." : ""}\nNo recording was uploaded and no Calendar event was created.';
+            } catch (_) {
+              return 'Google setup did not finish or was cancelled. Existing notes and connections are kept.\n$_setupStatus';
+            }
+          },
+        ),
+      ),
+    );
+  }
 
   Future<void> _connectGoogleCalendar() async {
     final result = await _googleCalendar.connect();
@@ -1987,7 +2060,7 @@ class _NotesHomePageState extends State<NotesHomePage>
       _checkDeviceConnection();
   }
 
-  Future<void> _connectDevice() async {
+  Future<void> _connectDevice({String? selectedIdToken}) async {
     if (_connectionBusy) return;
     final result = await showDialog<String>(
       context: context,
@@ -1997,8 +2070,8 @@ class _NotesHomePageState extends State<NotesHomePage>
     final name = result.trim();
     // Identity first: the family list is checked by the service from a Google
     // sign-in proof. Nothing is saved or sent if sign-in does not complete.
-    String? idToken;
-    if (GoogleSignInSession.required) {
+    String? idToken = selectedIdToken;
+    if (GoogleSignInSession.required && idToken == null) {
       setState(() => _connectionBusy = true);
       final identity = await GoogleSignInSession.idToken();
       if (!mounted) return;
@@ -2288,6 +2361,7 @@ class _NotesHomePageState extends State<NotesHomePage>
           ),
           SettingsPage(
             onOpenAccount: kAppAccountConfigured ? _openAccount : null,
+            onGoogleSetup: kGoogleCalendarConfigured ? _openGoogleSetup : null,
             accountEmail: _appAccount.isSignedIn
                 ? _appAccount.displayIdentity
                 : '',

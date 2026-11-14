@@ -53,6 +53,10 @@ jobs:
           flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/dragonfly_wiring_test.dart
           flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/ui_golden_test.dart --plain-name "Dragonfly consent accessible preview"
 
+      - name: Integrated Google setup mocked wiring
+        working-directory: field_notes
+        run: flutter test --dart-define=FIELD_NOTES_GOOGLE_SERVER_CLIENT_ID=fixture.apps.googleusercontent.com test/google_setup_wiring_test.dart
+
       - name: Worker security and device tests
         working-directory: worker
         run: node --test test/*.test.mjs
@@ -80,7 +84,7 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='18' versionName='1.14.0'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='19' versionName='1.15.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
