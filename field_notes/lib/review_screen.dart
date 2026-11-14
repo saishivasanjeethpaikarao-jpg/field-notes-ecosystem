@@ -86,7 +86,9 @@ class _ReviewScreenState extends State<ReviewScreen> {
   late final TextEditingController _transcriptCtrl;
   late final TextEditingController _detailsCtrl;
   bool get _canTranscribe =>
-      widget.canTranscribe && !widget.note.speechJobCanceled;
+      widget.canTranscribe &&
+      !widget.note.speechJobCanceled &&
+      (!widget.note.speechJobProvider.startsWith('whisper-') || _audioKept);
   bool _busy = false;
   bool _calendarBusy = false;
   bool _allowClose = false;
@@ -512,7 +514,12 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(n.speechProgress, style: FnText.body),
+                    Text(
+                      n.speechJobProvider.startsWith('whisper-') && !_audioKept
+                          ? 'Original recording is missing. Local progress cannot resume without it.'
+                          : n.speechProgress,
+                      style: FnText.body,
+                    ),
                     if (n.speechPartialTranscript.isNotEmpty)
                       ExpansionTile(
                         title: const Text('Completed sections - partial draft'),

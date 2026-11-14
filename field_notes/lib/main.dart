@@ -17,6 +17,7 @@ import 'cloud_transcription.dart';
 import 'gemini_transcription.dart';
 import 'dragonfly_transcription.dart';
 import 'local_whisper.dart';
+import 'local_audio_job.dart';
 import 'notifications.dart';
 import 'pages/notes_page.dart';
 import 'pages/record_page.dart';
@@ -1191,6 +1192,10 @@ class _NotesHomePageState extends State<NotesHomePage>
             throw StateError('External recording cannot be removed');
           await audio.delete();
         }
+        await discardLocalProgress(
+          n.audioPath,
+          Directory('$docs/local-transcription-progress'),
+        );
       }
       final trash = _trash.where((x) => x.id != n.id).toList();
       await _trashStore.save(trash);
@@ -1493,6 +1498,27 @@ class _NotesHomePageState extends State<NotesHomePage>
     final route = queued
         ? (n.speechJobProvider.isEmpty ? 'cloud' : n.speechJobProvider)
         : _providerId;
+    if (provider is LocalWhisperProvider &&
+        route != 'dragonfly' &&
+        route != 'gemini' &&
+        route != 'cloud') {
+      n.speechJobProvider = provider.model.id;
+      provider = LocalWhisperProvider(
+        manager: provider.manager,
+        model: provider.model,
+        language: provider.language,
+        accessStillAllowed: () =>
+            mounted &&
+            (_noteGeneration[n.id] ?? 0) == generation &&
+            _notes.any((x) => x.id == n.id),
+        onProgress: (message) {
+          if (mounted) {
+            setState(() => n.speechProgress = message);
+            _rev.value++;
+          }
+        },
+      );
+    }
     if (route == 'dragonfly') {
       if (!_dragonflyEnabled || !_dragonflyConsent || !_cloudConfigured) {
         _activeTranscriptions.remove(n.id);
@@ -1710,6 +1736,10 @@ class _NotesHomePageState extends State<NotesHomePage>
         _snack(result.error ?? 'Transcription failed.');
       }
     } else {
+      n.speechProgress =
+          result.error ??
+          'Local transcription incomplete. Original audio is kept.';
+      await _store.save(_notes);
       _snack(result.error ?? 'Transcription failed.');
     }
     return result;
