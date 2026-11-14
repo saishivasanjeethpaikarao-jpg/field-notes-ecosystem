@@ -1,0 +1,80 @@
+{
+  "synthetic_only": true,
+  "source": "Hello, shall we start the visit?\nపత్తి ఆకుల మీద మచ్చలు ఉన్నాయి. We saw leaf spots in two patches, but no diagnosis was made.\nNo pesticide or dose was recommended today.\nकिसान ने कहा पंप दो बार बंद हुआ, लेकिन मरम्मत की तारीख तय नहीं हुई।\nసోమవారం మళ్ళీ రావాలా? Monday was suggested for another visit, but nobody confirmed it.\nWe should ask the lab to check the leaf sample before recommending treatment.\nWe did not count pests or measure yield.",
+  "draft": {
+    "title": "Field Visit Notes",
+    "findings": [
+      {
+        "text": "Leaf spots observed in two patches on cotton leaves; no diagnosis provided.",
+        "source_ids": [
+          "S2"
+        ],
+        "quotes": [
+          "పత్తి ఆకుల మీద మచ్చలు ఉన్నాయి. We saw leaf spots in two patches, but no diagnosis was made."
+        ]
+      }
+    ],
+    "observations": [
+      {
+        "text": "The pump stopped working twice.",
+        "source_ids": [
+          "S4"
+        ],
+        "quotes": [
+          "किसान ने कहा पंप दो बार बंद हुआ"
+        ]
+      },
+      {
+        "text": "Pests were not counted and yield was not measured.",
+        "source_ids": [
+          "S7"
+        ],
+        "quotes": [
+          "We did not count pests or measure yield."
+        ]
+      }
+    ],
+    "follow_ups": [
+      {
+        "text": "Request lab to check the leaf sample before recommending treatment.",
+        "status": "suggested",
+        "source_ids": [
+          "S6"
+        ],
+        "quotes": [
+          "We should ask the lab to check the leaf sample before recommending treatment."
+        ]
+      },
+      {
+        "text": "Determine if another visit is required on Monday.",
+        "status": "suggested",
+        "source_ids": [
+          "S5"
+        ],
+        "quotes": [
+          "సోమవారం మళ్ళీ రావాలా? Monday was suggested for another visit, but nobody confirmed it."
+        ]
+      }
+    ],
+    "uncertainties": [
+      {
+        "text": "Repair date for the pump is not decided.",
+        "source_ids": [
+          "S4"
+        ],
+        "quotes": [
+          "मरम्मत की तारीख तय नहीं हुई।"
+        ]
+      },
+      {
+        "text": "Confirmation of a follow-up visit on Monday is missing.",
+        "source_ids": [
+          "S5"
+        ],
+        "quotes": [
+          "Monday was suggested for another visit, but nobody confirmed it."
+        ]
+      }
+    ]
+  }
+}

@@ -41,6 +41,7 @@ class Note {
   String summary;
   String noteTitle, findings, observations, followUps;
   bool notesDraft;
+  String notesOrigin, notesEvidence, notesProgress;
 
   /// Historical AI drafts retained when a deliberate new transcription runs.
   /// Never used as the current transcript's summary or as a calendar fact.
@@ -88,6 +89,9 @@ class Note {
     this.observations = '',
     this.followUps = '',
     this.notesDraft = false,
+    this.notesOrigin = '',
+    this.notesEvidence = '',
+    this.notesProgress = '',
     List<String>? previousGeneratedSummaries,
     this.transcriptionProvider = '',
     this.transcriptionLanguage = 'unknown',
@@ -169,6 +173,9 @@ class Note {
     'observations': observations,
     'followUps': followUps,
     'notesDraft': notesDraft,
+    'notesOrigin': notesOrigin,
+    'notesEvidence': notesEvidence,
+    'notesProgress': notesProgress,
     'previousGeneratedSummaries': previousGeneratedSummaries,
     'transcriptionProvider': transcriptionProvider,
     'transcriptionLanguage': transcriptionLanguage,
@@ -213,6 +220,9 @@ class Note {
     observations: j['observations'] as String? ?? '',
     followUps: j['followUps'] as String? ?? '',
     notesDraft: j['notesDraft'] == true,
+    notesOrigin: j['notesOrigin'] as String? ?? '',
+    notesEvidence: j['notesEvidence'] as String? ?? '',
+    notesProgress: j['notesProgress'] as String? ?? '',
     previousGeneratedSummaries: (j['previousGeneratedSummaries'] as List?)
         ?.whereType<String>()
         .toList(),

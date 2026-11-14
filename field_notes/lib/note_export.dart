@@ -40,7 +40,7 @@ String notesText(List<Note> notes, {bool imagesEmbedded = false}) {
         n.observations.isNotEmpty ||
         n.followUps.isNotEmpty) {
       out.writeln(
-        'NOTES${n.notesDraft ? " - unreviewed transcript excerpts" : " - user edited"}',
+        'NOTES${n.notesDraft ? (n.notesOrigin == 'cloudflare-gemma4' ? " - unreviewed AI draft, check quotes and missing details" : " - unreviewed transcript excerpts") : " - user edited"}',
       );
       if (n.noteTitle.isNotEmpty) out.writeln('Title: ${n.noteTitle}');
       if (n.findings.isNotEmpty)
@@ -48,6 +48,10 @@ String notesText(List<Note> notes, {bool imagesEmbedded = false}) {
       if (n.observations.isNotEmpty)
         out.writeln('Observations\n${n.observations}');
       if (n.followUps.isNotEmpty) out.writeln('Follow-ups\n${n.followUps}');
+      if (n.notesEvidence.isNotEmpty)
+        out.writeln(
+          'Draft source quotes (support is not guaranteed)\n${n.notesEvidence}',
+        );
       out.writeln();
     }
     if (n.summary.isNotEmpty)

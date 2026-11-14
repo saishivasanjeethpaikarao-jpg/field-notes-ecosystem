@@ -23,12 +23,14 @@ abstract class FnColors {
 
 abstract class FnText {
   static const heading = TextStyle(
+    fontFamilyFallback: ['NotoSansTelugu', 'NotoSansDevanagari'],
     fontSize: 24,
     fontWeight: FontWeight.w700,
     color: FnColors.deepGreen,
     letterSpacing: -0.3,
   );
   static const title = TextStyle(
+    fontFamilyFallback: ['NotoSansTelugu', 'NotoSansDevanagari'],
     fontSize: 17,
     fontWeight: FontWeight.w700,
     color: FnColors.ink,
@@ -39,7 +41,11 @@ abstract class FnText {
     height: 1.35,
     color: Color(0xFF4A544A),
   );
-  static const caption = TextStyle(fontSize: 13, color: FnColors.muted);
+  static const caption = TextStyle(
+    fontFamilyFallback: ['NotoSansTelugu', 'NotoSansDevanagari'],
+    fontSize: 13,
+    color: FnColors.muted,
+  );
   static const chip = TextStyle(
     fontSize: 12,
     fontWeight: FontWeight.w600,

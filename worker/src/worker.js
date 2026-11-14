@@ -1,3 +1,4 @@
+import {notesRoute,notesCoordinator} from './notes_draft.js';
 import {Buffer} from 'node:buffer';
 import {geminiCoordinator,geminiRoute} from './gemini_routes.js';
 import {dragonflyCoordinator,dragonflyRoute} from './dragonfly_routes.js';
@@ -140,6 +141,11 @@ export class JobCoordinator {
     }
     const body = await request.json();
     const day = dayKey();
+    if (url.pathname.startsWith('/notes-')) {
+      const act=()=>notesCoordinator(this.ctx.storage,url.pathname,body,this.env);
+      const result=await(this.ctx.blockConcurrencyWhile?this.ctx.blockConcurrencyWhile(act):act());
+      if(result){await this.scheduleNextPurge();return Response.json(result);}
+    }
     if (url.pathname.startsWith('/dragonfly-')) {
       const act=()=>dragonflyCoordinator(this.ctx.storage,url.pathname,body);
       const result=await (this.ctx.blockConcurrencyWhile?this.ctx.blockConcurrencyWhile(act):act());
@@ -872,6 +878,7 @@ export default {
       });
       return Response.json({ status: 'ok' });
     }
+    if (url.pathname === '/v1/notes/draft') return notesRoute(request,env,{isAuthorized,sha256Hex,readBoundedBody});
     if (url.pathname.startsWith('/v1/dragonfly/')) return dragonflyRoute(request,env,{isAuthorized,sha256Hex,readBoundedBody});
     if (url.pathname.startsWith('/v1/gemini/')) return geminiRoute(request,env,{isAuthorized,sha256Hex,readBoundedBody,wavDurationSeconds});
     if (url.pathname !== '/v1/transcribe' || request.method !== 'POST') {

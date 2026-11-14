@@ -1,3 +1,5 @@
+import 'notes_draft.dart';
+
 import 'package:flutter/foundation.dart';
 
 import 'dart:io';
@@ -61,6 +63,8 @@ class ReviewScreen extends StatefulWidget {
   /// reviews and confirms there). Injectable for tests; null hides the card.
   final Future<bool> Function()? onAddToCalendar;
 
+  final Future<NotesDraft> Function(String text)? onDraftNotes;
+
   const ReviewScreen({
     super.key,
     required this.note,
@@ -79,6 +83,7 @@ class ReviewScreen extends StatefulWidget {
     this.onSetReminder,
     this.onClearReminder,
     this.onAddToCalendar,
+    this.onDraftNotes,
   });
 
   @override
@@ -514,6 +519,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
             Text(meta, style: FnText.caption),
             const SizedBox(height: 16),
             StructuredNotesCard(
+              onDraft: widget.onDraftNotes,
               note: n,
               onSaved: () async {
                 await widget.onSaved();

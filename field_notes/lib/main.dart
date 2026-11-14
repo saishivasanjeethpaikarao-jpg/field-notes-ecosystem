@@ -1,3 +1,5 @@
+import 'notes_draft.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -177,6 +179,7 @@ ThemeData buildFieldNotesTheme({String? fontFamily}) {
     colorScheme: ColorScheme.fromSeed(seedColor: brand),
     useMaterial3: true,
     fontFamily: fontFamily,
+    fontFamilyFallback: const ['NotoSansTelugu', 'NotoSansDevanagari'],
     appBarTheme: AppBarTheme(
       centerTitle: false,
       titleTextStyle: TextStyle(
@@ -987,6 +990,9 @@ class _NotesHomePageState extends State<NotesHomePage>
       MaterialPageRoute(
         builder: (_) => ReviewScreen(
           note: n,
+          onDraftNotes: _cloudConfigured
+              ? (text) => requestNotesDraft(_cloudEndpoint, _cloudToken, text)
+              : null,
           speechUpdates: _rev,
           canTranscribe: canTranscribe,
           transcribeUnavailableReason: reason,
