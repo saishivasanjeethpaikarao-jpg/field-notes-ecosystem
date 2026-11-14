@@ -30,6 +30,8 @@ import 'app_account.dart';
 import 'pages/account_page.dart';
 import 'pages/calendar_review.dart';
 import 'note.dart';
+import 'note_media.dart';
+import 'speaker_job.dart';
 import 'review_screen.dart';
 import 'token_store.dart';
 import 'transcription.dart';
@@ -435,6 +437,20 @@ class _NotesHomePageState extends State<NotesHomePage>
     });
     if (_cloudConsent && (_managedConnection || !_cloudConfigured))
       await _checkDeviceConnection();
+    try {
+      final recoveredPhotos = await NoteMediaStore().recover(
+        _notes,
+        () => _store.save(_notes),
+      );
+      if (recoveredPhotos > 0 && mounted) {
+        setState(() {});
+        _snack('Recovered $recoveredPhotos photo(s) into the note.');
+      }
+    } catch (_) {
+      _snack(
+        'An interrupted photo could not be recovered. Open the note and add it again.',
+      );
+    }
     await retryCloudQueue();
     if (recovered != null) {
       _snack('Recovered a recording from before the app closed.');
@@ -1044,7 +1060,13 @@ class _NotesHomePageState extends State<NotesHomePage>
         content: Text(
           format == NoteExportFormat.audio && notes.length > 1
               ? 'Share the original recordings together. To save all recordings as one file, choose Restorable backup.'
-              : 'Save to a location you choose, or share through WhatsApp or another app.',
+              : '${format == NoteExportFormat.backup
+                    ? "Includes original audio, saved photo copies, all transcript history and saved location."
+                    : format == NoteExportFormat.audio
+                    ? "Original audio only. Photos and saved location are not included."
+                    : format == NoteExportFormat.txt
+                    ? "Includes text and saved location; photo files are not included in plain text."
+                    : "Includes text, saved location and attached photo copies."} Share only with people you choose. Save to a location you choose, or use your phone’s share chooser.',
         ),
         actions: [
           TextButton(
@@ -1179,7 +1201,7 @@ class _NotesHomePageState extends State<NotesHomePage>
       builder: (dialog) => AlertDialog(
         title: const Text('Permanently delete recording and note?'),
         content: const Text(
-          'This removes the original audio and this note from this phone. It cannot be undone. Copies you exported or shared are not removed.',
+          'This removes the original audio, saved photo copies, location and this note from this phone. It cannot be undone. Copies you exported or shared are not removed.',
         ),
         actions: [
           TextButton(
@@ -1216,6 +1238,23 @@ class _NotesHomePageState extends State<NotesHomePage>
           n.audioPath,
           Directory('$docs/local-transcription-progress'),
         );
+      }
+      await discardSpeakerProgress(
+        n.audioPath,
+        Directory(
+          '${(widget.debugDirectory == null ? await getApplicationDocumentsDirectory() : await widget.debugDirectory)!.path}/speaker-progress',
+        ),
+      );
+      final media = NoteMediaStore(
+        directory: widget.debugDirectory == null
+            ? null
+            : await widget.debugDirectory,
+      );
+      for (final photo in n.photos) {
+        if (!others.any(
+          (other) => other.photos.any((p) => p.path == photo.path),
+        ))
+          await media.deleteOwned(photo);
       }
       final trash = _trash.where((x) => x.id != n.id).toList();
       await _trashStore.save(trash);
@@ -1705,6 +1744,7 @@ class _NotesHomePageState extends State<NotesHomePage>
           language: result.requestedLanguage,
           speakers:
               result.speakersSeparated ?? (provider.isLocalOnly ? false : null),
+          timing: result.timedTranscript,
         );
       });
       _cancelPendingRetry(n.id);

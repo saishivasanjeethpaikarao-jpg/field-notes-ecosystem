@@ -80,7 +80,7 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='16' versionName='1.12.2'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='17' versionName='1.13.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
@@ -98,6 +98,52 @@ jobs:
           for FONT in NotoSans-Regular.ttf NotoSansTelugu-Regular.ttf NotoSansDevanagari-Regular.ttf; do
             unzip -p "$APK" "assets/flutter_assets/assets/fonts/$FONT" | cmp - "field_notes/assets/fonts/$FONT"
           done
+
+      - name: Validate foreground-only location and native speaker packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK=field_notes/build/app/outputs/flutter-apk/app-debug.apk
+          BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          "$BT/aapt" dump permissions "$APK" | tee /tmp/apk-permissions.txt
+          grep -q 'android.permission.ACCESS_FINE_LOCATION' /tmp/apk-permissions.txt
+          grep -q 'android.permission.ACCESS_COARSE_LOCATION' /tmp/apk-permissions.txt
+          if grep -E 'ACCESS_BACKGROUND_LOCATION|FOREGROUND_SERVICE_LOCATION|READ_EXTERNAL_STORAGE|WRITE_EXTERNAL_STORAGE|MANAGE_EXTERNAL_STORAGE' /tmp/apk-permissions.txt; then exit 1; fi
+          unzip -l "$APK" | grep 'lib/arm64-v8a/.*sherpa'
+          unzip -l "$APK" | grep 'assets/flutter_assets/assets/licenses/pyannote-segmentation.txt'
+          unzip -l "$APK" | grep 'assets/flutter_assets/assets/licenses/titanet-small.txt'
+
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Native Android PDF text and attached photo instrumentation
+        timeout-minutes: 10
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            cd field_notes/android
+            ./gradlew :pdfcheck:connectedDebugAndroidTest
+            mkdir -p ../../native-validation
+            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.png > ../../native-validation/native-photo.png
+            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.pdf > ../../native-validation/native-photo.pdf
+            adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-mixed.png > ../../native-validation/native-mixed.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pdf-validation
+          path: |
+            native-validation/
+            field_notes/build/pdfcheck/reports/androidTests/
+            field_notes/build/pdfcheck/outputs/androidTest-results/
+          retention-days: 3
 
       - uses: actions/upload-artifact@v4
         with:

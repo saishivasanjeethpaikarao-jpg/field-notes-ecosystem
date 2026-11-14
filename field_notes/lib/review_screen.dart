@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import 'fn_theme.dart';
+import 'pages/field_context_card.dart';
+import 'pages/speaker_card.dart';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -188,6 +190,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
           provider: result.providerId,
           language: result.requestedLanguage,
           speakers: result.speakersSeparated,
+          timing: result.timedTranscript,
         );
         _transcriptCtrl.text = result.text;
         _loadedTranscript = result.text;
@@ -343,6 +346,55 @@ class _ReviewScreenState extends State<ReviewScreen> {
     _snack('Reminder cancelled.');
   }
 
+  Future<void> _openNoteTools({required bool speakers}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: FnColors.background,
+      builder: (c) => ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(c).height * .88,
+        ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            12,
+            8,
+            12,
+            MediaQuery.viewInsetsOf(c).bottom + 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      speakers ? 'Speaker labels' : 'Photos & place',
+                      style: FnText.heading,
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(c),
+                    tooltip: 'Close',
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+              speakers
+                  ? SpeakerCard(note: widget.note, onSaved: widget.onSaved)
+                  : FieldContextCard(
+                      note: widget.note,
+                      onSaved: widget.onSaved,
+                    ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
   Future<void> _saveAndClose() async {
     if (!await _persistEdits() || !mounted) return;
     setState(() => _allowClose = true);
@@ -480,6 +532,43 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 onSaveCopy: widget.onSaveCopyAudio,
                 debugDisablePlayback: widget.debugDisablePlayback,
               ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    side: const BorderSide(color: FnColors.sand),
+                    backgroundColor: FnColors.card,
+                  ),
+                  onPressed: () => _openNoteTools(speakers: false),
+                  icon: const Icon(Icons.photo_camera_outlined, size: 18),
+                  label: Text(
+                    n.photos.isEmpty
+                        ? 'Photos & place'
+                        : 'Photos (${n.photos.length}) & place',
+                  ),
+                ),
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                    side: const BorderSide(color: FnColors.sand),
+                    backgroundColor: FnColors.card,
+                  ),
+                  onPressed: () => _openNoteTools(speakers: true),
+                  icon: const Icon(Icons.record_voice_over_outlined, size: 18),
+                  label: const Text('Speaker labels'),
+                ),
+              ],
             ),
             if (_transcriptCtrl.text.isNotEmpty) ...[
               const SizedBox(height: 12),
@@ -832,6 +921,7 @@ class _ReviewScreenState extends State<ReviewScreen> {
                 ),
               ),
             ],
+
             if (widget.onSetReminder != null) ...[
               const SizedBox(height: 12),
               _SectionCard(

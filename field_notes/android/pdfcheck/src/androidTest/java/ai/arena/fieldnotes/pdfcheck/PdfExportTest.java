@@ -11,6 +11,17 @@ import ai.arena.fieldnotes.pdf.NativePdfWriter;
 public class PdfExportTest extends InstrumentationTestCase {
     private String repeat(String s,int n) { StringBuilder b=new StringBuilder(); for(int i=0;i<n;i++) b.append(s); return b.toString(); }
 
+    public void testAttachedImagePage() throws Exception {
+        android.content.Context context=getInstrumentation().getTargetContext();
+        Bitmap source=Bitmap.createBitmap(300,200,Bitmap.Config.ARGB_8888);source.eraseColor(Color.rgb(38,115,70));
+        File photo=new File(context.getFilesDir(),"test-photo.png");try(FileOutputStream out=new FileOutputStream(photo)){source.compress(Bitmap.CompressFormat.PNG,100,out);}source.recycle();
+        java.util.Map<String,String> image=new java.util.HashMap<>();image.put("path",photo.getPath());image.put("label","Field visit | Photo 1");image.put("caption","Sample photo");
+        File pdf=new File(context.getFilesDir(),"native-photo.pdf");NativePdfWriter.writePdf(context,pdf,"FIELD NOTES\nPhoto attached below.","fonts/",java.util.Collections.singletonList(image));
+        ParcelFileDescriptor fd=ParcelFileDescriptor.open(pdf,ParcelFileDescriptor.MODE_READ_ONLY);PdfRenderer renderer=new PdfRenderer(fd);assertEquals(2,renderer.getPageCount());
+        PdfRenderer.Page page=renderer.openPage(1);Bitmap rendered=Bitmap.createBitmap(page.getWidth(),page.getHeight(),Bitmap.Config.ARGB_8888);rendered.eraseColor(Color.WHITE);page.render(rendered,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
+        int center=rendered.getPixel(297,400);assertTrue(Color.green(center)>Color.red(center)+40);
+        try(FileOutputStream out=new FileOutputStream(new File(context.getFilesDir(),"native-photo.png"))){rendered.compress(Bitmap.CompressFormat.PNG,100,out);}rendered.recycle();page.close();renderer.close();fd.close();
+    }
     public void testMixedScriptPdfAndPagination() throws Exception {
         android.content.Context context = getInstrumentation().getTargetContext();
         String sample = "FIELD NOTES\n12 November 2026, 2:00 PM IST\n\nDraft summary (check against transcript)\nCheck irrigation.\n\nTranscript (edited)\nPerson 1: పంట ఆరోగ్యంగా ఉంది.\nPerson 2: फसल की जाँच करें।\nEnglish: Check crop & water.\n\nOriginal transcript (unchanged)\nPerson 1: పంట\nPerson 2: फसल\n\nAdded details\nGroundnut field - leaf spot check.\n";

@@ -26,7 +26,7 @@ String exportMime(NoteExportFormat f) => switch (f) {
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   NoteExportFormat.backup => 'application/zip',
 };
-String notesText(List<Note> notes) {
+String notesText(List<Note> notes, {bool imagesEmbedded = false}) {
   final out = StringBuffer('FIELD NOTES\n${notes.length} note(s)\n\n');
   for (final n in notes) {
     out.writeln(
@@ -45,6 +45,19 @@ String notesText(List<Note> notes) {
     if (n.isEdited)
       out.writeln('Original transcript (unchanged)\n${n.originalTranscript}\n');
     if (n.details.isNotEmpty) out.writeln('Added details\n${n.details}\n');
+    if (n.placeLabel.isNotEmpty)
+      out.writeln('Place (user-entered, not verified): ${n.placeLabel}');
+    final location = n.location;
+    if (location != null)
+      out.writeln(
+        'Location: ${location.coordinates} | accuracy +/- ${location.accuracyMeters.round()} m | measured ${location.measuredAt.toIso8601String()} | ${location.needsReview ? "Approximate / needs review" : "Phone measurement, not guaranteed exact"}. Capture-time location, not proof of visit location.',
+      );
+    if (n.photos.isNotEmpty)
+      out.writeln(
+        imagesEmbedded
+            ? 'Photos: ${n.photos.length} saved photo(s), attached in the photo pages below.'
+            : 'Photos: ${n.photos.length} saved photo(s). Photo files are included in Restorable backup, not this text document.',
+      );
     if (n.transcriptionEngine.isNotEmpty)
       out.writeln('Transcription engine: ${n.transcriptionEngine}');
     if (n.transcriptionProvider.isNotEmpty)
@@ -58,7 +71,25 @@ String notesText(List<Note> notes) {
       out.writeln(
         'Earlier unverified AI draft (not from current transcript)\n$old\n',
       );
-    if (n.speakersSeparated == false)
+    if (n.speakerSpans.isNotEmpty) {
+      out.writeln(
+        'Draft audio speaker groups (automated, check against original; not verified identities)',
+      );
+      final labelled = labelTimedTranscript(
+        n.originalTranscript,
+        n.timedTranscript,
+        n.speakerSpans,
+      );
+      if (labelled != null)
+        out.writeln(labelled);
+      else
+        for (final s in n.speakerSpans) {
+          out.writeln(
+            '${s.label}: ${s.start.toStringAsFixed(1)}-${s.end.toStringAsFixed(1)} seconds',
+          );
+        }
+    }
+    if (n.speakersSeparated == false && n.speakerSpans.isEmpty)
       out.writeln('Speakers were not separated.');
     out.writeln('----------------------------------------\n');
   }
@@ -80,12 +111,13 @@ String _font(int rune) => rune >= 0x0C00 && rune <= 0x0C7F
 /// Creates standards-based OOXML, with embedded, OFL-licensed Noto fonts.
 /// Script runs let Word shape Telugu and Hindi, rather than drawing glyphs.
 Future<Uint8List> notesDocx(List<Note> notes) async {
+  await _checkPhotoExportSize(notes);
   final archive = Archive();
   void add(String name, List<int> bytes) =>
       archive.addFile(ArchiveFile(name, bytes.length, bytes));
   void text(String name, String value) => add(name, utf8.encode(value));
   final body = StringBuffer();
-  for (final line in notesText(notes).split('\n')) {
+  for (final line in notesText(notes, imagesEmbedded: true).split('\n')) {
     body.write('<w:p><w:pPr><w:spacing w:after="120"/></w:pPr>');
     var run = StringBuffer();
     String? family;
@@ -108,9 +140,38 @@ Future<Uint8List> notesDocx(List<Note> notes) async {
     flush();
     body.write('</w:p>');
   }
+  final imageRelationships = StringBuffer();
+  var photoId = 0;
+  for (final n in notes) {
+    for (final photo in n.photos) {
+      final bytes = await _photoBytes(photo.path);
+      final dims = ByteData.sublistView(bytes);
+      final w = dims.getUint32(16), h = dims.getUint32(20);
+      final scale = [
+        9525.0,
+        5800000 / w,
+        7800000 / h,
+      ].reduce((a, b) => a < b ? a : b);
+      final cx = (w * scale).round(), cy = (h * scale).round();
+      photoId++;
+      final id = 'photo$photoId';
+      add('word/media/$id.png', bytes);
+      imageRelationships.write(
+        '<Relationship Id="$id" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/$id.png"/>',
+      );
+      body.write(
+        '<w:p><w:r><w:br w:type="page"/></w:r></w:p><w:p><w:r><w:t>${_xml('${n.type} - ${DateFormat('d MMM yyyy, h:mm a').format(n.createdAt)} | Photo $photoId')}</w:t></w:r></w:p>',
+      );
+      body.write(
+        '<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="$cx" cy="$cy"/><wp:docPr id="$photoId" name="Photo $photoId"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="$photoId" name="Photo $photoId"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="$id"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="$cx" cy="$cy"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>',
+      );
+      if (photo.caption.isNotEmpty)
+        body.write('<w:p><w:r><w:t>${_xml(photo.caption)}</w:t></w:r></w:p>');
+    }
+  }
   text(
     '[Content_Types].xml',
-    '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>',
+    '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>',
   );
   text(
     '_rels/.rels',
@@ -118,11 +179,11 @@ Future<Uint8List> notesDocx(List<Note> notes) async {
   );
   text(
     'word/document.xml',
-    '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>$body<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>',
+    '<?xml version="1.0" encoding="UTF-8"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>$body<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>',
   );
   text(
     'word/_rels/document.xml.rels',
-    '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="fonts" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/></Relationships>',
+    '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="fonts" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable" Target="fontTable.xml"/>$imageRelationships</Relationships>',
   );
   const fonts = [
     'NotoSans-Regular.ttf',
@@ -201,11 +262,72 @@ Future<List<File>> createNoteExport(
   }
   if (format == NoteExportFormat.pdf) {
     // Native Android StaticLayout applies Indic shaping and embeds bundled fonts.
-    await const MethodChannel(
-      'ai.arena.fieldnotes/documents',
-    ).invokeMethod('writePdf', {'path': file.path, 'text': notesText(notes)});
+    await _checkPhotoExportSize(notes);
+    final photos = <Map<String, String>>[];
+    for (final n in notes) {
+      for (final p in n.photos) {
+        await _photoBytes(p.path);
+        photos.add({
+          'path': p.path,
+          'label':
+              '${n.type} - ${DateFormat('d MMM yyyy, h:mm a').format(n.createdAt)} | Photo ${photos.length + 1}',
+          'caption': p.caption,
+        });
+      }
+    }
+    await const MethodChannel('ai.arena.fieldnotes/documents')
+        .invokeMethod('writePdf', {
+          'path': file.path,
+          'text': notesText(notes, imagesEmbedded: true),
+          'photos': photos,
+        });
     if (!await file.exists() || await file.length() == 0)
       throw StateError('PDF could not be created.');
   }
   return [file];
+}
+
+Future<Uint8List> _photoBytes(String path) async {
+  final f = File(path);
+  if (!await f.exists() || await f.length() > 25 * 1024 * 1024)
+    throw StateError(
+      'A saved photo is missing or unreadable. Nothing was exported. Restore or remove it, then try again.',
+    );
+  final b = await f.readAsBytes();
+  if (b.length < 24 || !_isPng(b))
+    throw StateError('Saved photo is not a supported PNG.');
+  final d = ByteData.sublistView(b);
+  if (d.getUint32(16) < 1 ||
+      d.getUint32(20) < 1 ||
+      d.getUint32(16) > 2048 ||
+      d.getUint32(20) > 2048)
+    throw StateError('Invalid photo dimensions.');
+  return b;
+}
+
+bool _isPng(List<int> b) {
+  const signature = [137, 80, 78, 71, 13, 10, 26, 10];
+  for (var i = 0; i < 8; i++) {
+    if (b[i] != signature[i]) return false;
+  }
+  return true;
+}
+
+Future<void> _checkPhotoExportSize(List<Note> notes) async {
+  var count = 0, bytes = 0;
+  for (final n in notes) {
+    for (final p in n.photos) {
+      count++;
+      final f = File(p.path);
+      if (!await f.exists())
+        throw StateError(
+          'A saved photo is missing. Restore or remove it, then export again.',
+        );
+      bytes += await f.length();
+    }
+  }
+  if (count > 100 || bytes > 150 * 1024 * 1024)
+    throw StateError(
+      'Too many photos for one document. Export fewer notes at a time (up to 100 photos and 150 MB).',
+    );
 }

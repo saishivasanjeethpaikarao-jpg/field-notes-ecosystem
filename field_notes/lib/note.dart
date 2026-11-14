@@ -1,3 +1,8 @@
+import 'field_context.dart';
+import 'speaker_segments.dart';
+export 'speaker_segments.dart';
+export 'field_context.dart';
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -14,6 +19,12 @@ import 'package:path_provider/path_provider.dart';
 /// urea"). [reviewed] is set when the user confirms the note in the review
 /// screen.
 class Note {
+  List<SpeakerSpan> speakerSpans;
+  String timedTranscript;
+  String speakerAnalysisVersion;
+  List<NotePhoto> photos;
+  FieldLocation? location;
+  String placeLabel;
   final String id;
   final DateTime createdAt;
   String type; // 'Field Visit' for now; Meeting mode comes later
@@ -55,6 +66,12 @@ class Note {
   DateTime? reminderAt;
 
   Note({
+    List<SpeakerSpan>? speakerSpans,
+    this.timedTranscript = '',
+    this.speakerAnalysisVersion = '',
+    List<NotePhoto>? photos,
+    this.location,
+    this.placeLabel = '',
     required this.id,
     required this.createdAt,
     required this.type,
@@ -79,7 +96,9 @@ class Note {
     this.reviewed = false,
     this.recovered = false,
     this.reminderAt,
-  }) : previousGeneratedSummaries = previousGeneratedSummaries ?? [],
+  }) : speakerSpans = speakerSpans ?? [],
+       photos = photos ?? [],
+       previousGeneratedSummaries = previousGeneratedSummaries ?? [],
        previousTranscripts = previousTranscripts ?? [];
 
   void startSpeechRequest(String language) {
@@ -102,6 +121,7 @@ class Note {
     required String provider,
     String language = 'unknown',
     bool? speakers,
+    String timing = '',
   }) {
     if (summary.isNotEmpty) {
       previousGeneratedSummaries.add(summary);
@@ -111,6 +131,7 @@ class Note {
       if (old.isNotEmpty && old != text && !previousTranscripts.contains(old))
         previousTranscripts.add(old);
     }
+    timedTranscript = timing;
     transcript = text;
     originalTranscript = text;
     transcriptionEngine = engine;
@@ -121,6 +142,12 @@ class Note {
   }
 
   Map<String, dynamic> toJson() => {
+    'speakerSpans': speakerSpans.map((s) => s.toJson()).toList(),
+    'timedTranscript': timedTranscript,
+    'speakerAnalysisVersion': speakerAnalysisVersion,
+    'photos': photos.map((p) => p.toJson()).toList(),
+    if (location != null) 'location': location!.toJson(),
+    'placeLabel': placeLabel,
     'id': id,
     'createdAt': createdAt.toIso8601String(),
     'type': type,
@@ -148,6 +175,18 @@ class Note {
   };
 
   static Note fromJson(Map<String, dynamic> j) => Note(
+    speakerSpans: (j['speakerSpans'] as List?)
+        ?.map(SpeakerSpan.safeParse)
+        .whereType<SpeakerSpan>()
+        .toList(),
+    timedTranscript: j['timedTranscript'] as String? ?? '',
+    speakerAnalysisVersion: j['speakerAnalysisVersion'] as String? ?? '',
+    photos: (j['photos'] as List?)
+        ?.map(NotePhoto.fromJson)
+        .whereType<NotePhoto>()
+        .toList(),
+    location: FieldLocation.fromJson(j['location']),
+    placeLabel: j['placeLabel'] as String? ?? '',
     id: j['id'] as String,
     createdAt: DateTime.parse(j['createdAt'] as String),
     type: j['type'] as String? ?? 'Field Visit',

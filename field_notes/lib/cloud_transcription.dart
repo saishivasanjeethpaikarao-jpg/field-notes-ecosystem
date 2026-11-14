@@ -146,6 +146,7 @@ class CloudTranscriptionProvider implements TranscriptionProvider {
         status: TranscriptionStatus.done,
         providerId: 'cloud',
         text: j['text'] as String? ?? '',
+        timedTranscript: j['vtt'] as String? ?? '',
         summary: j['summary'] as String? ?? '',
         speakersSeparated: j['speakers'] is bool ? j['speakers'] as bool : null,
         engine: j['engine'] as String? ?? '',

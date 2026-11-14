@@ -587,6 +587,7 @@ async function transcribe(env, bytes, language = 'auto') {
   const result = await env.AI.run(WHISPER_MODEL, input);
   return {
     text: (result.text || '').trim(),
+    vtt: typeof result.vtt === 'string' ? result.vtt : '',
     speakers: false,
     engine: 'whisper-large-v3-turbo',
     requestedLanguage: language,
@@ -1000,6 +1001,7 @@ export default {
         summary: '',
         summaryStatus: 'disabled-for-safety',
         speakers: out.speakers,
+        vtt: out.vtt || '',
         engine: out.engine,
         requestedLanguage: out.requestedLanguage,
       };

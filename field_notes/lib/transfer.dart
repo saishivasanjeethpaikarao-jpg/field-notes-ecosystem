@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
 
@@ -16,7 +17,7 @@ import 'note.dart';
 ///
 /// Import dedups by note id: importing the same export twice, or into a
 /// phone that already has some of the notes, never creates duplicates.
-const transferSchemaVersion = 1;
+const transferSchemaVersion = 2;
 
 class ImportResult {
   final int imported;
@@ -53,6 +54,23 @@ Future<File> exportNotes(List<Note> notes, File outFile) async {
     } else {
       entry['audioFile'] = null;
     }
+    // Export no private device paths. Only explicitly selected note media.
+    entry['audioPath'] = '';
+    final photos = <Map<String, dynamic>>[];
+    for (var i = 0; i < n.photos.length; i++) {
+      final photo = n.photos[i], file = File(n.photos[i].path);
+      if (!await file.exists())
+        throw StateError(
+          'A saved photo is missing. Restore it or remove its reference before creating a backup.',
+        );
+      final bytes = await file.readAsBytes();
+      if (bytes.length > 25 * 1024 * 1024)
+        throw StateError('A photo is too large to back up.');
+      final name = 'photos/${manifestNotes.length}-$i.png';
+      archive.addFile(ArchiveFile(name, bytes.length, bytes));
+      photos.add({...photo.toJson(), 'path': '', 'photoFile': name});
+    }
+    entry['photos'] = photos;
     manifestNotes.add(entry);
   }
   final manifest = jsonEncode({
@@ -140,7 +158,7 @@ Future<(List<Note>, ImportResult)> importNotes(
       ),
     );
   }
-  if (manifest['schemaVersion'] != transferSchemaVersion ||
+  if (![1, transferSchemaVersion].contains(manifest['schemaVersion']) ||
       manifest['app'] != 'field-notes') {
     return (
       <Note>[],
@@ -200,6 +218,57 @@ Future<(List<Note>, ImportResult)> importNotes(
         await out.writeAsBytes(zf.content as List<int>, flush: true);
         note.audioPath = out.path;
       }
+    }
+    // Never trust paths stored in an imported manifest, even old local paths.
+    final rawPhotos = raw['photos'] as List? ?? [];
+    note.photos = [];
+    if (rawPhotos.length > 100) {
+      malformed++;
+      continue;
+    }
+    for (var i = 0; i < rawPhotos.length; i++) {
+      final photo = NotePhoto.fromJson(rawPhotos[i]);
+      final entryName = rawPhotos[i] is Map ? rawPhotos[i]['photoFile'] : null;
+      if (photo == null || entryName is! String) {
+        malformed++;
+        continue;
+      }
+      final zf = archive.files
+          .where((f) => f.isFile && f.name == entryName)
+          .firstOrNull;
+      if (zf == null || zf.size > 25 * 1024 * 1024) {
+        malformed++;
+        continue;
+      }
+      final bytes = zf.content as List<int>;
+      if (bytes.length < 24 ||
+          bytes.take(8).join(',') != '137,80,78,71,13,10,26,10') {
+        malformed++;
+        continue;
+      }
+      final dimensions = ByteData.sublistView(
+        Uint8List.fromList(bytes.sublist(16, 24)),
+      );
+      final width = dimensions.getUint32(0), height = dimensions.getUint32(4);
+      if (width < 1 || height < 1 || width > 2048 || height > 2048) {
+        malformed++;
+        continue;
+      }
+      final safeId = note.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_');
+      final media = Directory('${docsDir.path}/note-photos');
+      await media.create(recursive: true);
+      final out = File(
+        '${media.path}/${safeId}_${DateTime.now().microsecondsSinceEpoch}_$i.png',
+      );
+      await out.writeAsBytes(bytes, flush: true);
+      note.photos.add(
+        NotePhoto(
+          id: photo.id,
+          path: out.path,
+          addedAt: photo.addedAt,
+          caption: photo.caption,
+        ),
+      );
     }
     imported.add(note);
     existingIds.add(note.id);

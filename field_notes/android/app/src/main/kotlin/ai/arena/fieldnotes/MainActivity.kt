@@ -25,7 +25,14 @@ class MainActivity : FlutterActivity() {
                     // Only app-owned temporary output is accepted, never arbitrary paths.
                     val file = File(path).canonicalFile
                     require(file.path.startsWith(cacheDir.canonicalPath + File.separator))
-                    ai.arena.fieldnotes.pdf.NativePdfWriter.writePdf(this, file, text, "flutter_assets/assets/fonts/")
+                    val photos = call.argument<List<Map<String,String>>>("photos") ?: emptyList()
+                    require(photos.size <= 100)
+                    for (photo in photos) {
+                        val source = File(photo["path"] ?: error("Missing photo")).canonicalFile
+                        require(source.path.startsWith(filesDir.canonicalPath + File.separator) || source.path.startsWith(applicationInfo.dataDir + "/app_flutter/"))
+                        require(source.isFile && source.length() <= 25L * 1024 * 1024)
+                    }
+                    ai.arena.fieldnotes.pdf.NativePdfWriter.writePdf(this, file, text, "flutter_assets/assets/fonts/", photos)
                     result.success(file.path)
                 } catch (e: Exception) {
                     result.error("PDF_EXPORT", "Could not create PDF. Your notes are unchanged.", null)

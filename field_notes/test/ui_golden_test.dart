@@ -450,19 +450,24 @@ void main() {
     await tester.tap(find.byKey(const Key('note-card-t2')));
     await tester.pumpAndSettle();
     expect(find.text('Field visit note'), findsOneWidget);
-    // The recording card sits above the correction tools; scroll to them.
+    // Both status and date tools remain reachable after adding note tools.
     await tester.scrollUntilVisible(
-      find.textContaining('Dates mentioned'),
-      120.0,
-      // The page ListView, not the inner editable-field scrollable.
+      find.textContaining('Edited - original transcript kept'),
+      120,
       scrollable: find.byWidgetPredicate(
         (w) => w is Scrollable && w.restorationId != 'editable',
       ),
     );
-    await tester.pumpAndSettle();
     expect(
       find.textContaining('Edited - original transcript kept'),
       findsOneWidget,
+    );
+    await tester.scrollUntilVisible(
+      find.textContaining('Dates mentioned'),
+      120,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.restorationId != 'editable',
+      ),
     );
     expect(find.textContaining('Dates mentioned'), findsOneWidget);
     // Back to the top so the golden shows the recording card.
@@ -509,6 +514,23 @@ void main() {
       find.byType(MaterialApp),
       matchesGoldenFile('review_recording.png'),
     );
+    await tester.tap(find.text('Photos & place'));
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('note_photos_sheet.png'),
+    );
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Speaker labels'));
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('note_speakers_sheet.png'),
+    );
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+
     await tester.pumpWidget(const SizedBox());
     dir.deleteSync(recursive: true);
   });

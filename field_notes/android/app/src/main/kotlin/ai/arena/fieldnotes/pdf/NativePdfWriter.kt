@@ -1,5 +1,9 @@
 package ai.arena.fieldnotes.pdf
 
+import android.graphics.BitmapFactory
+import android.graphics.RectF
+import android.graphics.Paint
+import kotlin.math.min
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -12,7 +16,8 @@ import java.io.File
 
 object NativePdfWriter {
     @JvmStatic
-    fun writePdf(context: android.content.Context, file: File, text: String, fontPrefix: String) {
+    @JvmOverloads
+    fun writePdf(context: android.content.Context, file: File, text: String, fontPrefix: String, photos: List<Map<String,String>> = emptyList()) {
         val latin = Typeface.createFromAsset(context.assets, fontPrefix + "NotoSans-Regular.ttf")
         val telugu = Typeface.createFromAsset(context.assets, fontPrefix + "NotoSansTelugu-Regular.ttf")
         val hindi = Typeface.createFromAsset(context.assets, fontPrefix + "NotoSansDevanagari-Regular.ttf")
@@ -50,6 +55,25 @@ object NativePdfWriter {
                 pdf.finishPage(page)
                 first = last
                 pageNumber++
+            }
+            for (photo in photos) {
+                val path = photo["path"] ?: error("Missing image")
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(path, bounds)
+                require(bounds.outWidth in 1..2048 && bounds.outHeight in 1..2048)
+                val bitmap = BitmapFactory.decodeFile(path) ?: error("Unreadable image")
+                try {
+                    val page = pdf.startPage(PdfDocument.PageInfo.Builder(595,842,pageNumber).create())
+                    val title = (photo["label"] ?: "Field photo") + if (photo["caption"].isNullOrEmpty()) "" else "\n" + photo["caption"]
+                    val header = StaticLayout.Builder.obtain(title,0,title.length,paint,width).setMaxLines(5).setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+                    page.canvas.save();page.canvas.translate(48f,48f);header.draw(page.canvas);page.canvas.restore()
+                    val top = 64f + header.height
+                    val scale = min(width.toFloat()/bitmap.width,(790f-top)/bitmap.height)
+                    val left = 48f + (width-bitmap.width*scale)/2f
+                    page.canvas.drawBitmap(bitmap,null,RectF(left,top,left+bitmap.width*scale,top+bitmap.height*scale),Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+                    page.canvas.drawText("Field Notes  |  $pageNumber",48f,813f,paint)
+                    pdf.finishPage(page);pageNumber++
+                } finally { bitmap.recycle() }
             }
             file.outputStream().use { pdf.writeTo(it) }
         } finally { pdf.close() }

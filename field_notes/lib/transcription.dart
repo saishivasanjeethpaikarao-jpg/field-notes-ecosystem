@@ -11,6 +11,7 @@ enum TranscriptionStatus { notAvailable, pending, done, failed }
 
 class TranscriptResult {
   final TranscriptionStatus status;
+  final String timedTranscript;
   final String text; // empty unless status == done
   final String summary; // short useful lines; empty when none was made
   final String? error; // set when status == failed
@@ -24,6 +25,7 @@ class TranscriptResult {
     required this.status,
     required this.providerId,
     this.text = '',
+    this.timedTranscript = '',
     this.summary = '',
     this.error,
     this.speakersSeparated,
@@ -36,6 +38,7 @@ class TranscriptResult {
     'status': status.name,
     'providerId': providerId,
     'text': text,
+    'timedTranscript': timedTranscript,
     'summary': summary,
     'error': error,
     'speakersSeparated': speakersSeparated,
@@ -51,6 +54,7 @@ class TranscriptResult {
     ),
     providerId: j['providerId'] as String? ?? 'none',
     text: j['text'] as String? ?? '',
+    timedTranscript: j['timedTranscript'] as String? ?? '',
     summary: j['summary'] as String? ?? '',
     error: j['error'] as String?,
     speakersSeparated: j['speakersSeparated'] as bool?,

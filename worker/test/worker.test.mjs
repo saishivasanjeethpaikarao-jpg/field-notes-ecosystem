@@ -1101,3 +1101,15 @@ test('old cached summaries are omitted without destroying cached record', () => 
   assert.equal(safe.engine, old.engine);
   assert.equal(old.summary, 'Himalayas, canal, 200 liters');
 });
+
+
+test('Whisper timecodes pass through and survive idempotent retry without changing text or requesting another model',async()=>{
+ const env=makeEnv();let calls=0;
+ const vtt='WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nleaf spot on cotton';
+ env.AI.run=async(model,input)=>{calls++;assert.equal(model,'@cf/openai/whisper-large-v3-turbo');return {text:'leaf spot on cotton',vtt};};
+ for(let i=0;i<2;i++){
+ const result=await (await worker.fetch(req('/v1/transcribe',{token:'tok-123',headers:{'X-Note-Id':'vtt-retention'}}),env)).json();
+ assert.equal(result.text,'leaf spot on cotton');assert.equal(result.vtt,vtt);assert.equal(result.speakers,false);
+ }
+ assert.equal(calls,1);
+});
