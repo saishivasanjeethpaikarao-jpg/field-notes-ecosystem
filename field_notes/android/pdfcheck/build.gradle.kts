@@ -3,16 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 android {
-    useLibrary("android.test.runner")
-    useLibrary("android.test.base")
-    useLibrary("android.test.mock")
     namespace = "ai.arena.fieldnotes.pdfcheck"
     compileSdk = 36
     defaultConfig {
         applicationId = "ai.arena.fieldnotes.pdfcheck"
         minSdk = 24
         targetSdk = 35
-        testInstrumentationRunner = "android.test.InstrumentationTestRunner"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     sourceSets.getByName("main") {
         java.srcDir("../app/src/main/kotlin/ai/arena/fieldnotes/pdf")
@@ -25,3 +22,8 @@ android {
     }
 }
 kotlin { compilerOptions { jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17 } }
+
+dependencies {
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+}

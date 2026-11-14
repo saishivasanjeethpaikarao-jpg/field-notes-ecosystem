@@ -1,0 +1,51 @@
+name: native-pdf-check
+on:
+  workflow_dispatch:
+jobs:
+  native-pdf:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+      - name: Restore test fonts and Gradle wrapper
+        run: |
+          python3 - <<'PYFONT'
+          import base64,pathlib
+          d=pathlib.Path('field_notes/assets/fonts')
+          for name in ['NotoSans-Regular.ttf','NotoSansTelugu-Regular.ttf','NotoSansDevanagari-Regular.ttf']:
+              (d/name).write_bytes(base64.b64decode(''.join(p.read_text().strip() for p in sorted(d.glob(name+'.b64.*'))),validate=True))
+          PYFONT
+          cd field_notes
+          flutter pub get
+          flutter build apk --config-only --debug
+      - name: Enable emulator hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Native Android PDF text and attached photo instrumentation
+        timeout-minutes: 10
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            sh -ec 'cd field_notes/android && ./gradlew :pdfcheck:connectedDebugAndroidTest && mkdir -p ../../native-validation && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.png > ../../native-validation/native-photo.png && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-photo.pdf > ../../native-validation/native-photo.pdf && adb exec-out run-as ai.arena.fieldnotes.pdfcheck cat files/native-mixed.png > ../../native-validation/native-mixed.png'
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: native-pdf-validation
+          path: |
+            native-validation/
+            field_notes/build/pdfcheck/reports/androidTests/
+            field_notes/build/pdfcheck/outputs/androidTest-results/
+          retention-days: 3
