@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:field_notes/main.dart';
 import 'package:field_notes/note.dart';
 import 'package:field_notes/gemini_transcription.dart';
+import 'package:field_notes/dragonfly_transcription.dart';
 
 import 'audio_playback_test.dart' show makeWavBytes;
 
@@ -98,6 +99,39 @@ void main() {
     tester.view.devicePixelRatio = 3.0;
     addTearDown(tester.view.reset);
   }
+
+  testGolden('Dragonfly consent accessible preview', (tester) async {
+    if (!dragonflyUploadsEnabled) return;
+    tester.view.physicalSize = const Size(960, 1800);
+    tester.view.devicePixelRatio = 3;
+    tester.platformDispatcher.textScaleFactorTestValue = 1.6;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpWidget(app(NotesHomePage(debugNotes: [])));
+    await tester.pumpAndSettle();
+    final dynamic state = tester.state(find.byType(NotesHomePage));
+    state.debugConfigureCloud(endpoint: 'https://test', token: 'fake');
+    final Future<void> pending = state.debugSelectProvider('dragonfly');
+    await tester.pumpAndSettle();
+    expect(find.text('Use Dragonfly?'), findsOneWidget);
+    expect(find.textContaining('zero retention'), findsOneWidget);
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('dragonfly_consent_accessible.png'),
+    );
+    await tester.drag(
+      find.byType(SingleChildScrollView).last,
+      const Offset(0, -2500),
+    );
+    await tester.pumpAndSettle();
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('dragonfly_consent_accessible_bottom.png'),
+    );
+    await tester.tap(find.text('Not now'));
+    await tester.pumpAndSettle();
+    await pending;
+  });
 
   testGolden(
     'Gemini requires independent notice; cancel uploads nothing; agree only saves consent',

@@ -47,6 +47,12 @@ jobs:
         working-directory: field_notes
         run: flutter test
 
+      - name: Dragonfly activation-mocked wiring tests
+        working-directory: field_notes
+        run: |
+          flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/dragonfly_wiring_test.dart
+          flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/ui_golden_test.dart --plain-name "Dragonfly consent accessible preview"
+
       - name: Worker security and device tests
         working-directory: worker
         run: node --test test/*.test.mjs
@@ -64,7 +70,7 @@ jobs:
       - name: Build debug APK
         timeout-minutes: 15
         working-directory: field_notes
-        run: flutter build apk --debug --dart-define=FIELD_NOTES_GOOGLE_SERVER_CLIENT_ID=177490111819-cuvcm1cpr0thj4k1dcjiqh8dn4njid7u.apps.googleusercontent.com
+        run: flutter build apk --debug --dart-define=DRAGONFLY_RECORDING_UPLOADS=true --dart-define=FIELD_NOTES_GOOGLE_SERVER_CLIENT_ID=177490111819-cuvcm1cpr0thj4k1dcjiqh8dn4njid7u.apps.googleusercontent.com
 
       - name: Verify APK identity and signing
         shell: bash
@@ -74,7 +80,7 @@ jobs:
           BT=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
           sha256sum "$APK"
           "$BT/aapt" dump badging "$APK" | tee /tmp/apk-badging.txt
-          grep -q "package: name='ai.arena.fieldnotes' versionCode='13' versionName='1.11.0'" /tmp/apk-badging.txt
+          grep -q "package: name='ai.arena.fieldnotes' versionCode='14' versionName='1.12.0'" /tmp/apk-badging.txt
           "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/apk-signing.txt
           grep -qx 'Number of signers: 1' /tmp/apk-signing.txt
           CERT=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+ Signer):? certificate SHA-256 digest: ([a-f0-9]{64})$/\2/p' /tmp/apk-signing.txt | sort -u)
@@ -97,5 +103,5 @@ jobs:
         with:
           name: field-notes-debug-apk
           path: field_notes/build/app/outputs/flutter-apk/app-debug.apk
-          retention-days: 30
+          retention-days: 3
 

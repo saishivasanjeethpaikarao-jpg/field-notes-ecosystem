@@ -15,6 +15,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'cloud_transcription.dart';
 import 'gemini_transcription.dart';
+import 'dragonfly_transcription.dart';
 import 'local_whisper.dart';
 import 'notifications.dart';
 import 'pages/notes_page.dart';
@@ -277,6 +278,10 @@ class _NotesHomePageState extends State<NotesHomePage>
   String _providerId = 'none';
   String _speechLanguage = 'auto';
   bool _geminiConsent = false;
+  bool _dragonflyConsent = false;
+  String _dragonflyScope = '';
+  int _cloudAccessGeneration = 0;
+  bool get _dragonflyEnabled => dragonflyUploadsEnabled;
   String _connectionState = '';
   bool _connectionBusy = false;
   bool _cloudConsent = false;
@@ -298,6 +303,8 @@ class _NotesHomePageState extends State<NotesHomePage>
       _cloudEndpoint.isNotEmpty && _cloudToken.isNotEmpty;
 
   TranscriptionProvider get _provider {
+    if (_providerId == 'dragonfly')
+      return const DragonflyTranscriptionProvider();
     if (_providerId == 'gemini')
       return GeminiTranscriptionProvider(
         endpoint: _cloudEndpoint,
@@ -389,6 +396,15 @@ class _NotesHomePageState extends State<NotesHomePage>
           .where((e) => e.isNotEmpty)
           .toList();
       _geminiConsent = settings['geminiConsent'] == geminiConsentVersion;
+      _dragonflyScope = settings['dragonflyScope'] ?? '';
+      _dragonflyConsent =
+          settings['dragonflyConsent'] == dragonflyConsentVersion &&
+          settings['dragonflyAccount'] ==
+              dragonflyAccountBinding(
+                kCloudEndpoint,
+                cloudToken,
+                _dragonflyScope,
+              );
       _cloudConsent = settings['cloudConsent'] == 'true';
       _managedConnection = settings['deviceConnection'] == 'true';
       _cloudEndpoint = cloudToken.isNotEmpty ? kCloudEndpoint : '';
@@ -759,6 +775,9 @@ class _NotesHomePageState extends State<NotesHomePage>
           valueListenable: _rev,
           builder: (_, __, ___) => TranscriptionSettingsPage(
             providerId: _providerId,
+            dragonflyEnabled: _dragonflyEnabled,
+            dragonflyConsent: _dragonflyConsent,
+            onRevokeDragonfly: _revokeDragonfly,
             speechLanguage: _speechLanguage,
             onSetSpeechLanguage: _setSpeechLanguage,
             cloudConfigured: _cloudConfigured,
@@ -797,7 +816,9 @@ class _NotesHomePageState extends State<NotesHomePage>
         builder: (_) => AccountPage(
           account: _appAccount,
           beforeLeaving: () async {
-            if (_managedConnection && !await _unlinkCloud()) return false;
+            if ((_managedConnection || _cloudConfigured || _dragonflyConsent) &&
+                !await _unlinkCloud())
+              return false;
             await _googleCalendar.disconnect();
             if (mounted) setState(() {});
             return true;
@@ -903,11 +924,19 @@ class _NotesHomePageState extends State<NotesHomePage>
         ? n.speechJobProvider
         : _providerId;
     final canTranscribe =
+        (reviewProvider != 'dragonfly' ||
+            (_dragonflyEnabled && _dragonflyConsent && _cloudConfigured)) &&
         !n.speechJobCanceled &&
-        ((reviewProvider == 'cloud' || reviewProvider == 'gemini')
+        ((reviewProvider == 'cloud' ||
+                reviewProvider == 'gemini' ||
+                reviewProvider == 'dragonfly')
             ? _cloudConfigured
             : reviewProvider != 'none' && isWav);
-    final reason = n.speechJobCanceled
+    final reason =
+        reviewProvider == 'dragonfly' &&
+            (!_dragonflyEnabled || !_dragonflyConsent || !_cloudConfigured)
+        ? 'Dragonfly is a private test option. Recording uploads are not enabled. Choose another provider in Settings.'
+        : n.speechJobCanceled
         ? 'Remaining transcription was canceled. Completed sections and original audio are kept.'
         : n.speechProgress.isNotEmpty
         ? 'This speech job is paused. Connect its original cloud service to resume; completed sections and original audio are kept.'
@@ -1301,7 +1330,9 @@ class _NotesHomePageState extends State<NotesHomePage>
         await _setCloudState(id, null);
         continue;
       }
-      if (n.speechJobProvider == 'gemini' && _cloudStates[id] != 'pending')
+      if ((n.speechJobProvider == 'gemini' ||
+              n.speechJobProvider == 'dragonfly') &&
+          _cloudStates[id] != 'pending')
         continue;
       await _transcribeNote(n, silent: true);
     }
@@ -1386,6 +1417,28 @@ class _NotesHomePageState extends State<NotesHomePage>
   @visibleForTesting
   Future<void> debugPauseSpeech(Note n) => _pauseSpeech(n);
   @visibleForTesting
+  Future<void> debugSelectProvider(String id) => _setProvider(id);
+  @visibleForTesting
+  Future<bool> debugRevokeDragonfly() => _revokeDragonfly();
+  @visibleForTesting
+  Future<TranscriptResult> debugCheckDragonfly(Note n) =>
+      _transcribeNote(n, silent: true);
+  @visibleForTesting
+  void debugConfigureDragonfly({
+    required String endpoint,
+    required String token,
+    bool consent = true,
+    String scope = 'test-scope',
+    String language = 'auto',
+  }) {
+    debugConfigureCloud(endpoint: endpoint, token: token);
+    _providerId = 'dragonfly';
+    _speechLanguage = language;
+    _dragonflyConsent = consent;
+    _dragonflyScope = scope;
+  }
+
+  @visibleForTesting
   void debugConfigureGemini({
     required String endpoint,
     required String token,
@@ -1426,6 +1479,7 @@ class _NotesHomePageState extends State<NotesHomePage>
       );
     }
     final generation = _noteGeneration[n.id] ?? 0;
+    final accessGeneration = _cloudAccessGeneration;
     final pauseGeneration = _speechPauseGeneration[n.id] ?? 0;
     _activeTranscriptions.add(n.id);
     setState(() => _transcribingNoteId = n.id);
@@ -1433,11 +1487,58 @@ class _NotesHomePageState extends State<NotesHomePage>
     // A queued legacy Cloudflare run never migrates to Gemini on a default change.
     final queued =
         _cloudStates.containsKey(n.id) ||
-        (n.speechJobProvider == 'gemini' && n.speechProgress.isNotEmpty);
+        ((n.speechJobProvider == 'gemini' ||
+                n.speechJobProvider == 'dragonfly') &&
+            n.speechProgress.isNotEmpty);
     final route = queued
         ? (n.speechJobProvider.isEmpty ? 'cloud' : n.speechJobProvider)
         : _providerId;
-    if (route == 'gemini') {
+    if (route == 'dragonfly') {
+      if (!_dragonflyEnabled || !_dragonflyConsent || !_cloudConfigured) {
+        _activeTranscriptions.remove(n.id);
+        setState(() => _transcribingNoteId = null);
+        return const TranscriptResult(
+          status: TranscriptionStatus.failed,
+          providerId: 'dragonfly',
+          error: 'Dragonfly uploads are not enabled or separate consent is missing. No audio sent.',
+        );
+      }
+      final docs =
+          widget.debugDirectory ?? await getApplicationDocumentsDirectory();
+      provider = DragonflyTranscriptionProvider(
+        enabled: _dragonflyEnabled,
+        consentAccepted: _dragonflyConsent,
+        bindingScope: _dragonflyScope,
+        endpoint: _cloudEndpoint,
+        token: _cloudToken,
+        noteId: n.id,
+        directory: docs,
+        language: _speechLanguage,
+        accessStillAllowed: () =>
+            mounted &&
+            _dragonflyConsent &&
+            _cloudAccessGeneration == accessGeneration,
+        onProgress: (message) {
+          if (mounted && _cloudAccessGeneration == accessGeneration) {
+            setState(() => n.speechProgress = message);
+            _rev.value++;
+          }
+        },
+      );
+      n.speechJobProvider = 'dragonfly';
+      try {
+        await _store.save(_notes);
+        await _setCloudState(n.id, 'pending');
+      } catch (_) {
+        _activeTranscriptions.remove(n.id);
+        setState(() => _transcribingNoteId = null);
+        return const TranscriptResult(
+          status: TranscriptionStatus.failed,
+          providerId: 'dragonfly',
+          error: 'Could not save the speech job. No audio sent.',
+        );
+      }
+    } else if (route == 'gemini') {
       if (!_geminiConsent || !_cloudConfigured) {
         _activeTranscriptions.remove(n.id);
         setState(() => _transcribingNoteId = null);
@@ -1521,6 +1622,19 @@ class _NotesHomePageState extends State<NotesHomePage>
         error: 'Note deleted; result not applied.',
       );
     }
+    if (provider.id == 'dragonfly' &&
+        _cloudAccessGeneration != accessGeneration) {
+      _cancelPendingRetry(n.id);
+      await _setCloudState(
+        n.id,
+        "Dragonfly access changed. Previous connection's jobs are not reused.",
+      );
+      return const TranscriptResult(
+        status: TranscriptionStatus.failed,
+        providerId: 'dragonfly',
+        error: 'Dragonfly access changed. Result not applied. Audio already sent cannot be recalled.',
+      );
+    }
     if (provider.id == 'gemini' &&
         (_speechPauseGeneration[n.id] ?? 0) != pauseGeneration &&
         result.status != TranscriptionStatus.done) {
@@ -1569,12 +1683,16 @@ class _NotesHomePageState extends State<NotesHomePage>
       // poll for the stored result instead of waiting for the next launch.
       _schedulePendingRetry(
         n,
-        seconds: provider.id == 'gemini' ? result.retryAfterSeconds : null,
+        seconds: (provider.id == 'gemini' || provider.id == 'dragonfly')
+            ? result.retryAfterSeconds
+            : null,
       );
       if (!silent) {
         _snack('Sent for transcription - the note updates when it is ready.');
       }
-    } else if (provider.id == 'cloud' || provider.id == 'gemini') {
+    } else if (provider.id == 'cloud' ||
+        provider.id == 'gemini' ||
+        provider.id == 'dragonfly') {
       n.speechProgress = result.error ?? 'Transcription paused';
       if (result.text.isNotEmpty) n.speechPartialTranscript = result.text;
       await _store.save(_notes);
@@ -1630,6 +1748,64 @@ class _NotesHomePageState extends State<NotesHomePage>
   }
 
   Future<void> _setProvider(String id) async {
+    if (id == 'dragonfly') {
+      if (!_dragonflyEnabled || !_cloudConfigured) {
+        _snack(
+          'Dragonfly recording uploads are not enabled. Existing providers are unchanged.',
+        );
+        return;
+      }
+      if (!_dragonflyConsent) {
+        final generation = _cloudAccessGeneration;
+        final accepted = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Use Dragonfly?'),
+            content: const SingleChildScrollView(
+              child: Text(dragonflyConsentNotice),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: const Text('I agree for my recordings'),
+              ),
+            ],
+          ),
+        );
+        if (accepted != true ||
+            !mounted ||
+            generation != _cloudAccessGeneration)
+          return;
+        try {
+          final response = await DragonflyTranscriptionProvider(
+            enabled: _dragonflyEnabled,
+            consentAccepted: true,
+            endpoint: _cloudEndpoint,
+            token: _cloudToken,
+            accessStillAllowed: () => generation == _cloudAccessGeneration,
+          ).request('consent', {}, null);
+          if (generation != _cloudAccessGeneration ||
+              response['status'] != 'accepted')
+            throw StateError('Consent unavailable');
+          await _settings.save({
+            'dragonflyConsent': dragonflyConsentVersion,
+            'dragonflyAccount': dragonflyAccountBinding(
+              _cloudEndpoint,
+              _cloudToken,
+              _dragonflyScope,
+            ),
+          });
+          _dragonflyConsent = true;
+        } catch (_) {
+          _snack('Could not save Dragonfly consent. No audio sent.');
+          return;
+        }
+      }
+    }
     if (id == 'gemini') {
       if (!_cloudConfigured) {
         _snack('Connect family cloud access first.');
@@ -1678,6 +1854,14 @@ class _NotesHomePageState extends State<NotesHomePage>
     try {
       await _settings.save({
         'provider': id,
+        'dragonflyConsent': _dragonflyConsent ? dragonflyConsentVersion : '',
+        'dragonflyAccount': _dragonflyConsent
+            ? dragonflyAccountBinding(
+                _cloudEndpoint,
+                _cloudToken,
+                _dragonflyScope,
+              )
+            : '',
         'cloudConsent': _cloudConsent.toString(),
         'geminiConsent': _geminiConsent ? geminiConsentVersion : '',
         'deviceConnection': _managedConnection.toString(),
@@ -1720,6 +1904,9 @@ class _NotesHomePageState extends State<NotesHomePage>
       }
       idToken = identity.token;
     }
+    _cloudAccessGeneration++;
+    _dragonflyScope = DateTime.now().microsecondsSinceEpoch.toString();
+    _dragonflyConsent = false;
     _cloudConsent = true;
     _geminiConsent = false;
     _managedConnection = true;
@@ -1728,6 +1915,9 @@ class _NotesHomePageState extends State<NotesHomePage>
         'provider': _providerId,
         'cloudConsent': 'true',
         'geminiConsent': '',
+        'dragonflyConsent': '',
+        'dragonflyAccount': '',
+        'dragonflyScope': _dragonflyScope,
         'deviceConnection': 'true',
       });
     } catch (_) {
@@ -1763,6 +1953,14 @@ class _NotesHomePageState extends State<NotesHomePage>
       );
       if (!mounted) return;
       if (status == 'approved') {
+        if (_cloudToken.isNotEmpty && _cloudToken != proof) {
+          _cloudAccessGeneration++;
+          _dragonflyConsent = false;
+          await _settings.save({
+            'dragonflyConsent': '',
+            'dragonflyAccount': '',
+          });
+        }
         await _tokenStore.save(proof);
         final newlyConnected = !_cloudConfigured;
         setState(() {
@@ -1783,11 +1981,19 @@ class _NotesHomePageState extends State<NotesHomePage>
       } else {
         if (_managedConnection) {
           await _tokenStore.clear();
+          _cloudAccessGeneration++;
+          _dragonflyConsent = false;
           _geminiConsent = false;
-          await _settings.save({'geminiConsent': ''});
+          await _settings.save({
+            'geminiConsent': '',
+            'dragonflyConsent': '',
+            'dragonflyAccount': '',
+          });
           _cloudToken = '';
           _cloudEndpoint = '';
-          if (_providerId == 'cloud' || _providerId == 'gemini')
+          if (_providerId == 'cloud' ||
+              _providerId == 'gemini' ||
+              _providerId == 'dragonfly')
             _providerId = 'none';
         }
         setState(
@@ -1815,7 +2021,49 @@ class _NotesHomePageState extends State<NotesHomePage>
     }
   }
 
+  Future<bool> _revokeDragonfly() async {
+    final endpoint = _cloudEndpoint, token = _cloudToken;
+    _cloudAccessGeneration++;
+    setState(() => _dragonflyConsent = false);
+    for (final n in _notes.where((n) => n.speechJobProvider == 'dragonfly')) {
+      _cancelPendingRetry(n.id);
+      n.speechProgress = 'Dragonfly consent removed. Original audio is kept. Audio already sent cannot be recalled.';
+      await _setCloudState(n.id, 'dragonfly-consent-removed');
+    }
+    bool locallySaved = true;
+    try {
+      await _store.save(_notes);
+      await _settings.save({'dragonflyConsent': '', 'dragonflyAccount': ''});
+    } catch (_) {
+      locallySaved = false;
+    }
+    _rev.value++;
+    if (endpoint.isEmpty || token.isEmpty) return locallySaved;
+    try {
+      final result = await DragonflyTranscriptionProvider(
+        enabled: true,
+        consentAccepted: true,
+        endpoint: endpoint,
+        token: token,
+      ).request('revoke', {}, null);
+      if (result['status'] != 'revoked')
+        throw StateError('Revocation unconfirmed');
+      _snack(
+        locallySaved
+            ? 'Dragonfly consent removed. Audio already sent cannot be recalled.'
+            : 'Server consent removed, but saving this phone preference failed. Try again before leaving this account.',
+      );
+      return locallySaved;
+    } catch (_) {
+      _snack(
+        'Dragonfly stopped on this phone. Server revocation is not confirmed; try again online. Audio already sent cannot be recalled.',
+      );
+      return false;
+    }
+  }
+
   Future<bool> _unlinkCloud() async {
+    if (_dragonflyConsent && !await _revokeDragonfly()) return false;
     // Revoke the server credential before claiming the phone is disconnected.
     if (_managedConnection) {
       try {
@@ -1830,6 +2078,12 @@ class _NotesHomePageState extends State<NotesHomePage>
         return false;
       }
     }
+    _cloudAccessGeneration++;
+    _dragonflyConsent = false;
+    for (final timer in _pendingRetryTimers.values) {
+      timer.cancel();
+    }
+    _pendingRetryTimers.clear();
     _cloudConsent = false;
     _geminiConsent = false;
     try {
@@ -1838,12 +2092,22 @@ class _NotesHomePageState extends State<NotesHomePage>
     setState(() {
       _cloudToken = '';
       _cloudEndpoint = '';
-      if (_providerId == 'cloud' || _providerId == 'gemini')
+      if (_providerId == 'cloud' ||
+          _providerId == 'gemini' ||
+          _providerId == 'dragonfly')
         _providerId = 'none';
     });
     try {
       await _settings.save({
         'provider': _providerId,
+        'dragonflyConsent': _dragonflyConsent ? dragonflyConsentVersion : '',
+        'dragonflyAccount': _dragonflyConsent
+            ? dragonflyAccountBinding(
+                _cloudEndpoint,
+                _cloudToken,
+                _dragonflyScope,
+              )
+            : '',
         'cloudConsent': _cloudConsent.toString(),
         'geminiConsent': _geminiConsent ? geminiConsentVersion : '',
         'deviceConnection': _managedConnection.toString(),

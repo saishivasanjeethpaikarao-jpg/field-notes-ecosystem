@@ -79,6 +79,8 @@ class SettingsPage extends StatelessWidget {
 
   String _providerSummary() {
     if (providerId == 'none') return 'Off - notes stay as recordings';
+    if (providerId == 'dragonfly')
+      return 'Dragonfly selected - uploads not enabled';
     if (providerId == 'gemini')
       return cloudConfigured
           ? 'Gemini - non-sensitive speech only'
@@ -684,6 +686,9 @@ class TranscriptionSettingsPage extends StatelessWidget {
     this.speechLanguage = 'auto',
     this.onSetSpeechLanguage,
     this.cloudConfigured = false,
+    this.dragonflyEnabled = false,
+    this.dragonflyConsent = false,
+    this.onRevokeDragonfly,
     required this.modelInstalled,
     required this.downloadingModelId,
     required this.downloadProgress,
@@ -701,6 +706,9 @@ class TranscriptionSettingsPage extends StatelessWidget {
   final String speechLanguage;
   final Future<void> Function(String)? onSetSpeechLanguage;
   final bool cloudConfigured;
+  final bool dragonflyEnabled;
+  final bool dragonflyConsent;
+  final Future<bool> Function()? onRevokeDragonfly;
   final Map<String, bool> modelInstalled;
   final String? downloadingModelId;
   final double? downloadProgress;
@@ -854,6 +862,32 @@ class TranscriptionSettingsPage extends StatelessWidget {
                       style: TextStyle(color: Color(0xFFB0402F)),
                     ),
                   ),
+                ),
+              RadioListTile<String>(
+                value: 'dragonfly',
+                groupValue: providerId,
+                activeColor: FnColors.primary,
+                title: const Text(
+                  'Dragonfly - private test',
+                  style: FnText.body,
+                ),
+                subtitle: Text(
+                  dragonflyEnabled
+                      ? 'Additional experimental option. Whole recordings up to 90 seconds. Separate consent and Transcribe now required. Auto, Telugu, Hindi and English settings; only synthetic English checked. Shared free quota; no paid fallback. Private access is not zero retention.'
+                      : 'Additional option, not a replacement. Connection passed a synthetic English test. Recording uploads are not enabled. Shared free quota; Telugu and natural long recordings unverified.',
+                ),
+                onChanged:
+                    !dragonflyEnabled ||
+                        !cloudConfigured ||
+                        downloadingModelId != null
+                    ? null
+                    : (v) => onSetProvider(v!),
+              ),
+              if (dragonflyConsent && onRevokeDragonfly != null)
+                TextButton.icon(
+                  onPressed: () => onRevokeDragonfly!(),
+                  icon: const Icon(Icons.link_off),
+                  label: const Text('Remove Dragonfly consent'),
                 ),
             ],
           ),
