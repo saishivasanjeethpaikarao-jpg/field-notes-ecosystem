@@ -48,7 +48,7 @@ class _StructuredNotesCardState extends State<StructuredNotesCard> {
         title: const Text('Draft notes from this transcript?'),
         content: const SingleChildScrollView(
           child: Text(
-            'Sends saved transcript text, not audio, through your private service to Cloudflare-hosted Gemma. Nothing is sent automatically.\n\nAI may miss negatives, confuse speakers or make wrong claims. Review the quotes before applying. Suggestions are not commitments. Existing notes stay unchanged until you apply.\n\nUses the shared free allowance. Full text is sent in lossless sections; long notes may take several days. Drafts stay on this phone to resume. Source-quoted results may be cached privately for 24 hours.',
+            'Sends saved transcript text, not audio, through your private service to Cloudflare-hosted Gemma. Nothing is sent automatically.\n\nAI may miss negatives, confuse speakers or make wrong claims. Review the quotes before applying. Suggestions are not commitments. Existing notes stay unchanged until you apply.\n\nUses the shared free allowance. Full text is sent in lossless sections; long notes may take several days. Drafts stay on this phone to resume. Your private server caches source-quoted results for up to 24 hours.',
           ),
         ),
         actions: [

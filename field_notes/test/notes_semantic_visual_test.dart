@@ -109,6 +109,13 @@ void main() {
       }
 
       await capture('field-notes-ai-text-consent');
+      await t.drag(
+        find.byType(SingleChildScrollView).last,
+        const Offset(0, -1800),
+      );
+      await t.pumpAndSettle();
+      await capture('field-notes-ai-consent-retention-bottom');
+      expect(find.textContaining('Your private server caches'), findsOneWidget);
       await t.tap(find.text('Send text and draft'));
       await t.pumpAndSettle();
       expect(find.text('Review AI draft'), findsOneWidget);
