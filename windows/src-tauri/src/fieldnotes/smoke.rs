@@ -5,6 +5,7 @@
 //! line the installer workflow greps for. Exit 0 = pass; nonzero = fail.
 
 use super::{link, notes, ocr, worker};
+use fn_client::WorkerApi; // trait must be in scope for transcribe()
 
 pub fn run() -> i32 {
     let mut checks: Vec<(&str, bool)> = Vec::new();
