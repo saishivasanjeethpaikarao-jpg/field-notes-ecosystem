@@ -69,7 +69,8 @@ pub fn start(target_rate: u32) -> Result<MicDrain, String> {
             const MAX: usize = 16_000 * 30;
             if q.len() + frame.len() > MAX {
                 let drop_n = (q.len() + frame.len()) - MAX;
-                q.drain(..drop_n.min(q.len()));
+                let n = drop_n.min(q.len());
+                q.drain(..n);
             }
             q.extend(frame.iter().copied());
         }

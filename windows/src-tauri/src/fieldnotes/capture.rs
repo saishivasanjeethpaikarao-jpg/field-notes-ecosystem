@@ -163,9 +163,14 @@ pub fn fn_pick_and_start_window_capture(
         return Err("window capture is already running".into());
     }
     // Owner HWND on the UI thread, before the capture thread spawns.
+    // HWND holds a raw pointer and is not Send; carry its bits across the
+    // thread boundary and rebuild the handle inside the capture thread.
     let hwnd = main_hwnd(&app)?;
+    let hwnd_bits = hwnd.0 as usize;
     let app2 = app.clone();
-    std::thread::spawn(move || run_window_capture(app2, hwnd, meeting_id, ocr_enabled));
+    std::thread::spawn(move || {
+        run_window_capture(app2, HWND(hwnd_bits as *mut std::ffi::c_void), meeting_id, ocr_enabled)
+    });
     Ok(())
 }
 
@@ -285,8 +290,7 @@ fn run_window_capture_inner(app: &AppHandle, hwnd: HWND, meeting_id: &str, ocr_e
     }
     r.map_err(|e| format!("d3d11 device: {e}"))?;
     let d3d_device = d3d_device.ok_or("d3d11 device missing")?;
-    let d3d_context = d3d_device
-        .GetImmediateContext()
+    let d3d_context = unsafe { d3d_device.GetImmediateContext() }
         .map_err(|e| format!("d3d11 context: {e}"))?;
     let dxgi: IDXGIDevice = d3d_device.cast().map_err(|e| format!("dxgi: {e}"))?;
     let inspectable: IInspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&dxgi) }

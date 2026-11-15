@@ -12,6 +12,7 @@
 
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
+use windows::core::Interface;
 use windows::Storage::Streams::Buffer;
 use windows::Win32::System::WinRT::IBufferByteAccess;
 
@@ -66,7 +67,7 @@ fn bitmap_from_bgra(bgra: &[u8], width: usize, height: usize) -> Result<Software
         return Err("ocr frame size mismatch".into());
     }
     let buffer =
-        Buffer::Create(len as i32).map_err(|e| format!("ocr buffer: {e}"))?;
+        Buffer::Create(len as u32).map_err(|e| format!("ocr buffer: {e}"))?;
     {
         let access: IBufferByteAccess = buffer.cast().map_err(|e| format!("ocr access: {e}"))?;
         unsafe {
@@ -77,13 +78,14 @@ fn bitmap_from_bgra(bgra: &[u8], width: usize, height: usize) -> Result<Software
             .SetLength(len as u32)
             .map_err(|e| format!("ocr buffer len: {e}"))?;
     }
-    SoftwareBitmap::CopyFromBuffer(
-        &buffer,
-        BitmapPixelFormat::Bgra8,
-        width as i32,
-        height as i32,
-    )
-    .map_err(|e| format!("ocr bitmap: {e}"))
+    // windows 0.58: create an empty bitmap, then fill it from the buffer
+    // (CopyFromBuffer is an instance method taking only the buffer).
+    let bitmap = SoftwareBitmap::Create(BitmapPixelFormat::Bgra8, width as i32, height as i32)
+        .map_err(|e| format!("ocr bitmap: {e}"))?;
+    bitmap
+        .CopyFromBuffer(&buffer)
+        .map_err(|e| format!("ocr bitmap fill: {e}"))?;
+    Ok(bitmap)
 }
 
 /// Recognize text lines in one mapped (row-pitched) frame, on-device.

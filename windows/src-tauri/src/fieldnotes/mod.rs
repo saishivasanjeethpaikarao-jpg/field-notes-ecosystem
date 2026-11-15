@@ -461,7 +461,14 @@ fn run_capture(
                 downmix_stereo_s16(&stereo_block, dst);
                 if let Some(m) = mic.as_ref() {
                     let raw = m.take(SAMPLE_RATE as usize);
-                    mix_mic(dst, &raw);
+                    let mut lb: Vec<i16> = dst
+                        .chunks_exact(2)
+                        .map(|b| i16::from_le_bytes([b[0], b[1]]))
+                        .collect();
+                    mix_mic(&mut lb, &raw);
+                    for (frame, v) in dst.chunks_exact_mut(2).zip(lb.iter()) {
+                        frame.copy_from_slice(&v.to_le_bytes());
+                    }
                 }
             }
             Ok(false) => {
