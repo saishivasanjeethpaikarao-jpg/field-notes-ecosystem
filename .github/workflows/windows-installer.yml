@@ -41,7 +41,7 @@ jobs:
       - name: cargo test (protocol core, must stay green)
         run: cargo test --manifest-path ci/fn-client/Cargo.toml
 
-      - name: cargo test (shell fieldnotes module: notes assembly, frame-diff PoC port, link vectors, audio mix)
+      - name: cargo test shell fieldnotes module - notes assembly, frame-diff PoC port, link vectors, audio mix
         run: cargo test --manifest-path windows/src-tauri/Cargo.toml --lib fieldnotes
 
       - name: Build the shell and NSIS installer (frontend is static out/)
