@@ -1,6 +1,3 @@
-pub mod device_link;
-pub mod consent;
-
 //! Field Notes Windows meeting-session protocol client, dependency-free core.
 //!
 //! Semantics proven by the Python PoC (meeting_session_v3.py):
@@ -20,6 +17,9 @@ pub mod consent;
 //!   body = WAV bytes, <= MAX_AUDIO_BYTES, <= MAX_RECORDING_SECONDS accounted
 //!   200 done | 202 pending | 401 not linked | 400/413/422 permanent
 //!   429 device-or-account daily budget | 500 retryable
+
+pub mod consent;
+pub mod device_link;
 
 use std::collections::BTreeMap;
 use std::time::Duration;
