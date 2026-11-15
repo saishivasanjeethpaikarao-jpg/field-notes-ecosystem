@@ -5,9 +5,7 @@
     "identifier": "ai.arena.fieldnotes",
     "build": {
         "frontendDist": "../out",
-        "devUrl": "http://localhost:3118",
-        "beforeDevCommand": "pnpm dev",
-        "beforeBuildCommand": "pnpm build"
+        "devUrl": "http://localhost:3118"
     },
     "app": {
         "windows": [
@@ -76,22 +74,18 @@
                     ]
                 }
             ]
-        }
+        },
+        "withGlobalTauri": true
     },
     "bundle": {
         "active": true,
-        "shortDescription": "Privacy-first AI meeting note taker",
-        "longDescription": "Meetily Community Edition is a free, open-source AI meeting assistant. Record meetings, transcribe audio locally and create AI summaries using local models or a provider you choose. Your recordings and transcripts stay on your device.",
+        "shortDescription": "Private meeting notes for family",
+        "longDescription": "Field Notes captures a meeting's audio (a selected app, plus your microphone only when you turn it on), sends it to the family transcription service, and keeps no recording on this laptop.",
         "category": "Productivity",
-        "publisher": "Meetily",
+        "publisher": "Field Notes",
         "homepage": "https://field-notes-ai-arena.pages.dev",
         "targets": [
-            "deb",
-            "appimage",
-            "msi",
-            "nsis",
-            "app",
-            "dmg"
+            "nsis"
         ],
         "icon": [
             "icons/icon.png",
@@ -111,7 +105,11 @@
         ],
         "linux": {
             "deb": {
-                "depends": ["libvulkan1", "libpulse0", "libasound2"]
+                "depends": [
+                    "libvulkan1",
+                    "libpulse0",
+                    "libasound2"
+                ]
             }
         },
         "macOS": {

@@ -1,2 +1,171 @@
-<!doctype html><html><head><meta charset="utf-8"><title>Field Notes</title></head>
-<body>CI compile stub - the Next.js frontend build replaces this.</body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Field Notes</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- ======================= LINK SCREEN ======================= -->
+  <section id="screen-link" class="screen hidden">
+    <div class="card card-center">
+      <div class="brand">
+        <div class="brand-mark">FN</div>
+        <h1>Field Notes</h1>
+        <p class="tagline">Meeting notes for the family. Nothing is kept on this laptop.</p>
+      </div>
+
+      <div id="link-idle">
+        <p class="body-text">To send meeting audio to the family transcription service, this laptop
+        needs to be linked once with a Google account the owner recognizes.</p>
+        <button id="btn-link" class="btn btn-primary">Link this laptop with Google</button>
+        <p class="fine-print">Sign-in is identity only. No email, contacts or files are read.</p>
+      </div>
+
+      <div id="link-waiting" class="hidden">
+        <div class="spinner"></div>
+        <p class="body-text" id="link-waiting-text">Finish sign-in in your browser…</p>
+      </div>
+
+      <div id="link-pending" class="hidden">
+        <div class="status-dot status-dot-waiting"></div>
+        <p class="body-text">This laptop is waiting for the owner's approval.</p>
+        <p class="fine-print" id="link-pending-reason"></p>
+        <button id="btn-link-recheck" class="btn btn-secondary">Check again</button>
+      </div>
+
+      <div id="link-error" class="hidden">
+        <p class="body-text error-text" id="link-error-text"></p>
+        <button id="btn-link-retry" class="btn btn-secondary">Try again</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================= MEETING SETUP ======================= -->
+  <section id="screen-setup" class="screen hidden">
+    <header class="topbar">
+      <div class="brand brand-small">
+        <div class="brand-mark brand-mark-small">FN</div>
+        <span class="brand-name">Field Notes</span>
+      </div>
+      <div id="setup-linked-as" class="linked-chip">Linked</div>
+    </header>
+
+    <div class="content">
+      <h2 class="screen-title">Start a meeting</h2>
+
+      <label class="field-label" for="meeting-name">Meeting name</label>
+      <input id="meeting-name" class="text-input" type="text" maxlength="60" placeholder="Meeting">
+
+      <label class="field-label" for="language">Spoken language</label>
+      <select id="language" class="text-input">
+        <option value="en">English</option>
+        <option value="hi">Hindi</option>
+        <option value="te">Telugu</option>
+      </select>
+
+      <div class="section">
+        <h3 class="section-title">What Field Notes may capture</h3>
+        <p class="section-note">Everything starts off. You choose, for this meeting only.</p>
+
+        <!-- App audio -->
+        <div class="capture-row" id="row-audio">
+          <div class="capture-row-main">
+            <div class="capture-row-title">App audio</div>
+            <div class="capture-row-desc" id="audio-desc">Choose the app the meeting is in.</div>
+            <div class="capture-row-risk hidden" id="audio-risk">
+              If this app is a browser, any other tab playing sound in the same browser is captured too.
+            </div>
+          </div>
+          <div class="toggle" id="toggle-audio" role="switch" aria-checked="false" tabindex="0">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+        <div id="app-picker" class="app-picker hidden">
+          <div class="app-picker-list" id="app-picker-list"></div>
+          <button class="btn btn-ghost" id="btn-refresh-apps">Refresh list</button>
+        </div>
+
+        <!-- Microphone -->
+        <div class="capture-row" id="row-mic">
+          <div class="capture-row-main">
+            <div class="capture-row-title">Your microphone</div>
+            <div class="capture-row-desc">Needed so your own voice is in the notes. Windows will ask
+            for microphone permission the first time.</div>
+          </div>
+          <div class="toggle" id="toggle-mic" role="switch" aria-checked="false" tabindex="0">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+
+        <!-- Window slide timestamps -->
+        <div class="capture-row" id="row-window">
+          <div class="capture-row-main">
+            <div class="capture-row-title">Slide timestamps</div>
+            <div class="capture-row-desc" id="window-desc">Pick a window (Windows shows its own picker
+            and a capture border). Only the times slides changed are noted — no picture is kept.</div>
+          </div>
+          <div class="toggle" id="toggle-window" role="switch" aria-checked="false" tabindex="0">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+
+        <!-- Slide vision: always disabled in this build -->
+        <div class="capture-row capture-row-disabled" id="row-vision">
+          <div class="capture-row-main">
+            <div class="capture-row-title">Slide content upload</div>
+            <div class="capture-row-desc" id="vision-reason">Not available.</div>
+          </div>
+          <div class="toggle toggle-disabled" role="switch" aria-checked="false" aria-disabled="true">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+      </div>
+
+      <p class="fine-print" id="setup-error"></p>
+      <button id="btn-start" class="btn btn-primary btn-large">Start meeting</button>
+      <p class="fine-print">No recording is saved on this laptop. Audio goes only to the family
+      transcription service.</p>
+    </div>
+  </section>
+
+  <!-- ======================= DURING CAPTURE ======================= -->
+  <section id="screen-live" class="screen hidden">
+    <div class="content">
+      <div class="live-header">
+        <div class="record-dot"></div>
+        <h2 class="screen-title" id="live-title">Meeting in progress</h2>
+      </div>
+
+      <div class="live-scope" id="live-scope"></div>
+
+      <div class="live-stats">
+        <div class="stat"><div class="stat-value" id="stat-elapsed">0:00</div><div class="stat-label">Elapsed</div></div>
+        <div class="stat"><div class="stat-value" id="stat-acked">0</div><div class="stat-label">Parts noted</div></div>
+        <div class="stat"><div class="stat-value" id="stat-slides">0</div><div class="stat-label">Slide changes</div></div>
+      </div>
+
+      <p class="body-text" id="live-notice"></p>
+
+      <button id="btn-stop" class="btn btn-danger btn-large">Stop and finish notes</button>
+    </div>
+  </section>
+
+  <!-- ======================= SUMMARY ======================= -->
+  <section id="screen-done" class="screen hidden">
+    <div class="content">
+      <h2 class="screen-title">Meeting finished</h2>
+      <p class="body-text" id="done-summary"></p>
+      <div id="done-ledger" class="ledger"></div>
+      <p class="fine-print">No recording is saved on this laptop.</p>
+      <button id="btn-new-meeting" class="btn btn-primary btn-large">New meeting</button>
+    </div>
+  </section>
+
+</div>
+<script src="app.js"></script>
+</body>
+</html>
