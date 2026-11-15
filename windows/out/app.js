@@ -149,7 +149,7 @@
         for (const el of list.children) el.classList.remove('selected');
         row.classList.add('selected');
         $('audio-desc').textContent = 'Capture audio from ' + app.name + ' (selected app only).';
-        $('audio-risk').classList.toggle('hidden', !/chrome|edge|firefox|brave|arc|opera|browser/i.test(app.name));
+        $('audio-risk').classList.remove('hidden');
       });
       list.appendChild(row);
     }
@@ -216,18 +216,20 @@
       } catch (e) { $('setup-error').textContent = String(e); }
     } else {
       try { await invoke('fn_stop_window_capture'); } catch (_) {}
+      if (state.ocrOn) { state.ocrOn = false; setToggle($('toggle-ocr'), false); }
     }
   }
 
   function flipOcr() {
     // On-device reading only (Windows' built-in OCR): no OS prompt, no upload.
+    // Dependency is enforced: slide text needs slide timestamps (a picked window).
+    if (!state.ocrOn && !state.windowOn) {
+      $('setup-error').textContent = 'Turn Slide timestamps on first (pick a window); slide text needs it.';
+      return;
+    }
     state.ocrOn = !state.ocrOn;
     setToggle($('toggle-ocr'), state.ocrOn);
-    if (state.ocrOn && !state.windowOn) {
-      $('setup-error').textContent = 'Slide text notes also needs Slide timestamps on (pick a window).';
-    } else {
-      $('setup-error').textContent = '';
-    }
+    $('setup-error').textContent = '';
   }
 
   $('toggle-audio').addEventListener('click', flipAudio);
@@ -248,6 +250,10 @@
     $('setup-error').textContent = '';
     if (!state.audioOn || !state.selectedApp) {
       $('setup-error').textContent = 'Turn on app audio and choose the meeting app first.';
+      return;
+    }
+    if (state.ocrOn && !state.windowOn) {
+      $('setup-error').textContent = 'Slide text notes needs Slide timestamps on (pick a window), or turn slide text off.';
       return;
     }
     const meetingId = currentMeetingId();
@@ -360,6 +366,7 @@
   /* ------------ AI notes draft (owner-initiated, review before save) ------------ */
 
   let currentDraft = null;
+  const draftKeep = new Set();
 
   const DRAFT_GROUPS = [
     ['findings', 'Key findings'],
@@ -374,17 +381,25 @@
     const box = $('draft-review');
     if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
     const btn = $('btn-apply-draft');
-    if (btn) btn.classList.add('hidden');
+    if (btn) { btn.classList.add('hidden'); btn.disabled = false; }
+    draftKeep.clear();
   }
 
   function renderDraft(draft) {
     const box = $('draft-review');
     box.innerHTML = '';
+    draftKeep.clear();
     const title = document.createElement('div');
     title.className = 'draft-title';
     title.textContent = draft.title || 'Draft notes';
     box.appendChild(title);
+    const hint = document.createElement('div');
+    hint.className = 'draft-hint';
+    hint.textContent = 'Check each line against its quote. A quote proves the words were said - ' +
+      'it cannot prove the line means the same thing. Untick any line the quote does not support.';
+    box.appendChild(hint);
     let any = false;
+    let idx = 0;
     for (const [key, label] of DRAFT_GROUPS) {
       const items = Array.isArray(draft[key]) ? draft[key] : [];
       if (!items.length) continue;
@@ -394,18 +409,34 @@
       h.textContent = label;
       box.appendChild(h);
       for (const it of items) {
+        const myIdx = idx++;
+        draftKeep.add(myIdx);
         const row = document.createElement('div');
         row.className = 'draft-item';
+        const check = document.createElement('input');
+        check.type = 'checkbox';
+        check.checked = true;
+        check.className = 'draft-item-check';
+        check.title = 'Keep this line in the notes';
+        check.addEventListener('change', () => {
+          if (check.checked) draftKeep.add(myIdx); else draftKeep.delete(myIdx);
+          row.classList.toggle('draft-item-dropped', !check.checked);
+          $('btn-apply-draft').disabled = draftKeep.size === 0;
+        });
+        row.appendChild(check);
+        const body = document.createElement('div');
+        body.className = 'draft-item-body';
         const t = document.createElement('div');
         t.className = 'draft-item-text';
         t.textContent = it.text || '';
-        row.appendChild(t);
+        body.appendChild(t);
         for (const q of (it.quotes || [])) {
           const quote = document.createElement('div');
           quote.className = 'draft-quote';
           quote.textContent = '"' + q + '"';
-          row.appendChild(quote);
+          body.appendChild(quote);
         }
+        row.appendChild(body);
         box.appendChild(row);
       }
     }
@@ -423,11 +454,14 @@
 
   function draftMarkdown(draft) {
     let md = '### ' + (draft.title || 'Draft notes') + '\n\n';
+    let idx = 0;
     for (const [key, label] of DRAFT_GROUPS) {
       const items = Array.isArray(draft[key]) ? draft[key] : [];
       if (!items.length) continue;
+      const kept = items.filter(() => { const k = draftKeep.has(idx); idx++; return k; });
+      if (!kept.length) continue;
       md += '**' + label + '**\n';
-      for (const it of items) {
+      for (const it of kept) {
         md += '- ' + (it.text || '') + '\n';
         for (const q of (it.quotes || [])) md += '  > "' + q + '"\n';
       }
@@ -549,6 +583,7 @@
     state.windowOn = false;
     state.windowTitle = null;
     setToggle($('toggle-window'), false);
+    if (state.ocrOn) { state.ocrOn = false; setToggle($('toggle-ocr'), false); }
     $('window-desc').textContent = 'Pick a window (Windows shows its own picker and a capture border). ' +
       'Only the times slides changed are noted - no picture is kept.';
     if (state.capturing) renderScope(null);

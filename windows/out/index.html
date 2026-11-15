@@ -78,7 +78,9 @@
             <div class="capture-row-title">App audio</div>
             <div class="capture-row-desc" id="audio-desc">Choose the app the meeting is in.</div>
             <div class="capture-row-risk hidden" id="audio-risk">
-              If this app is a browser, any other tab playing sound in the same browser is captured too.
+              Everything the selected app plays is captured. If it is a browser, that means
+              every tab with sound - close or mute tabs that should stay out of the notes.
+              Other apps on this laptop are not captured.
             </div>
           </div>
           <div class="toggle" id="toggle-audio" role="switch" aria-checked="false" tabindex="0">
@@ -119,8 +121,8 @@
           <div class="capture-row-main">
             <div class="capture-row-title">Slide text notes</div>
             <div class="capture-row-desc" id="ocr-desc">Reads the text on each new slide, on this laptop
-            only (Windows' built-in reader). Nothing is uploaded and no picture is kept. Needs
-            Slide timestamps on.</div>
+            only (Windows' built-in reader). Nothing is uploaded, no picture is kept, and slide
+            text is not sent for AI notes drafts. Needs Slide timestamps on.</div>
           </div>
           <div class="toggle" id="toggle-ocr" role="switch" aria-checked="false" tabindex="0">
             <div class="toggle-knob"></div>
@@ -182,9 +184,9 @@
 
       <div class="draft-box" id="draft-box">
         <button id="btn-draft" class="btn btn-secondary btn-large">Draft notes with AI</button>
-        <p class="fine-print">Sends this meeting's transcript text (never audio) to the family
-        service for a draft. You review every line, with its source quote, before anything is
-        saved. Drafts stop when the free daily notes allowance is spent.</p>
+        <p class="fine-print">Sends this meeting's spoken transcript text (never audio, never slide
+        text) to the family service for a draft. You review every line, with its source quote,
+        before anything is saved. Drafts stop when the free daily notes allowance is spent.</p>
         <div id="draft-status" class="body-text"></div>
         <div id="draft-review" class="draft-review hidden"></div>
         <button id="btn-apply-draft" class="btn btn-primary hidden">Add reviewed draft to notes</button>

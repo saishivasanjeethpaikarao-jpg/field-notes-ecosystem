@@ -340,7 +340,7 @@ pub fn fn_revoke_mic_consent(state: State<'_, FnState>, meeting_id: String) -> R
 pub fn fn_slide_vision_status() -> serde_json::Value {
     serde_json::json!({
         "authorized": false,
-        "reason": "Slide upload/vision extraction is not authorized. Changed slides can only timestamp the transcript in this build."
+        "reason": "Slide upload/vision extraction is not authorized in this build. Slide timestamps and on-device slide text (the toggles above) never leave this laptop."
     })
 }
 
