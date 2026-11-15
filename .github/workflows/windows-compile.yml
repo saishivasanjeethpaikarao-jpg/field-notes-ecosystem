@@ -80,6 +80,12 @@ jobs:
       - name: cargo check (Meetily-derived shell after Field Notes strip)
         run: cargo check --manifest-path windows/src-tauri/Cargo.toml --message-format short 2>&1 | Tee-Object -FilePath fn-shell-check.log; exit $LASTEXITCODE
         shell: pwsh
+      # cfg(test) code is invisible to cargo check - run the fieldnotes unit
+      # tests on every push so stale/broken tests surface before an installer
+      # dispatch burns the bigger build (lesson of runs 43726701737/43729511981).
+      - name: cargo test fieldnotes module (notes, capture diff, link, audio mix)
+        run: "cargo test --manifest-path windows/src-tauri/Cargo.toml --lib fieldnotes:: 2>&1 | Tee-Object -FilePath fn-shell-tests.log; exit $LASTEXITCODE"
+        shell: pwsh
       - name: Upload check log
         if: always()
         uses: actions/upload-artifact@v7

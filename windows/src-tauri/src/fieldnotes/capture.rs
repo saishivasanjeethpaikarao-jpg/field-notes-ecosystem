@@ -55,8 +55,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetMessageW, TranslateMessage, MSG,
 };
 
-/// Mean-abs-diff threshold on the 48x48 luminance signature (PoC value).
-const DIFF_THRESHOLD: f64 = 3.0;
+/// Mean-abs-diff threshold on the 48x48 luminance signature. Must clear
+/// cursor/noise jitter (measured ~3.8 max on the PoC stream) while a real
+/// slide transition reads ~45 - 8.0 keeps a >2x margin over noise and a
+/// >5x margin under real transitions.
+const DIFF_THRESHOLD: f64 = 8.0;
 /// Process at most every Nth arrived frame (slide changes do not need the
 /// full frame rate; this bounds CPU and GPU readback cost).
 const PROCESS_EVERY_NTH: u32 = 6;
