@@ -395,3 +395,30 @@ fn wait_for_code(listener: &TcpListener) -> Result<String, String> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn proof_hash_matches_worker_convention() {
+        // sha256("Bearer " + secret), same as worker.js sha256Hex('Bearer ' + body.secret).
+        let secret = "00".repeat(32);
+        assert_eq!(
+            proof_hash(&secret),
+            "1063203d85c91593e6009aa2d08b902350fd2af44e3c6f7a970ec2756b3f0371"
+        );
+    }
+
+    #[test]
+    fn b64url_is_unpadded_and_url_safe() {
+        assert_eq!(b64url_nopad(b"foobar"), "Zm9vYmFy");
+        assert_eq!(b64url_nopad(&[0xfb, 0xff, 0xfe]), "-__-");
+    }
+
+    #[test]
+    fn urlencode_leaves_unreserved_and_escapes_rest() {
+        assert_eq!(urlencode("aZ09-_.~"), "aZ09-_.~");
+        assert_eq!(urlencode("a b&c="), "a%20b%26c%3D");
+    }
+}

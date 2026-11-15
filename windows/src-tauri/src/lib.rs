@@ -631,6 +631,9 @@ pub fn run() {
             fieldnotes::link::fn_link_status,
             fieldnotes::link::fn_begin_google_link,
             fieldnotes::link::fn_unlink_device,
+            fieldnotes::notes::fn_list_meetings,
+            fieldnotes::notes::fn_get_notes,
+            fieldnotes::notes::fn_export_notes,
             #[cfg(target_os = "windows")]
             fieldnotes::capture::fn_pick_and_start_window_capture,
             #[cfg(target_os = "windows")]

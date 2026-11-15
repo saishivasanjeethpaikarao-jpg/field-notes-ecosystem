@@ -106,7 +106,7 @@
           <div class="capture-row-main">
             <div class="capture-row-title">Slide timestamps</div>
             <div class="capture-row-desc" id="window-desc">Pick a window (Windows shows its own picker
-            and a capture border). Only the times slides changed are noted — no picture is kept.</div>
+            and a capture border). Only the times slides changed are noted - no picture is kept.</div>
           </div>
           <div class="toggle" id="toggle-window" role="switch" aria-checked="false" tabindex="0">
             <div class="toggle-knob"></div>
@@ -129,6 +129,11 @@
       <button id="btn-start" class="btn btn-primary btn-large">Start meeting</button>
       <p class="fine-print">No recording is saved on this laptop. Audio goes only to the family
       transcription service.</p>
+
+      <div class="section hidden" id="past-section">
+        <h3 class="section-title">Past meetings</h3>
+        <div id="past-list"></div>
+      </div>
     </div>
   </section>
 
@@ -157,10 +162,12 @@
   <!-- ======================= SUMMARY ======================= -->
   <section id="screen-done" class="screen hidden">
     <div class="content">
-      <h2 class="screen-title">Meeting finished</h2>
+      <h2 class="screen-title" id="done-title">Meeting finished</h2>
       <p class="body-text" id="done-summary"></p>
-      <div id="done-ledger" class="ledger"></div>
+      <div id="done-notes" class="notes-view"></div>
       <p class="fine-print">No recording is saved on this laptop.</p>
+      <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
+      <p class="fine-print" id="export-result"></p>
       <button id="btn-new-meeting" class="btn btn-primary btn-large">New meeting</button>
     </div>
   </section>

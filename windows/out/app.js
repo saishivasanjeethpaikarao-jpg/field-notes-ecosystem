@@ -38,6 +38,24 @@
     show('screen-' + name);
   }
 
+  // Minimal safe renderer for the notes document: escapes everything,
+  // then applies headers/bold/italic markup. No innerHTML with raw content.
+  function renderNotes(doc, container) {
+    container.innerHTML = '';
+    for (const line of doc.split('\n')) {
+      const esc = line.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const styled = esc
+        .replace(/^# (.*)$/, '<h3 class="nv-h1">$1</h3>')
+        .replace(/^## (.*)$/, '<h4 class="nv-h2">$1</h4>')
+        .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*]+)\*/g, '<em>$1</em>');
+      const div = document.createElement('div');
+      if (styled.trim() === '') div.className = 'nv-gap';
+      div.innerHTML = styled || '&nbsp;';
+      container.appendChild(div);
+    }
+  }
+
   function fmtElapsed(ms) {
     const s = Math.floor(ms / 1000);
     const m = Math.floor(s / 60);
@@ -99,6 +117,7 @@
       $('vision-reason').textContent = v.reason;
     } catch (_) { /* keep placeholder */ }
     await refreshApps();
+    await loadPastMeetings();
   }
 
   async function refreshApps() {
@@ -279,51 +298,79 @@
   }
 
   $('btn-stop').addEventListener('click', async () => {
-    let ledger = null;
     try { if (state.windowOn) await invoke('fn_stop_window_capture'); } catch (_) {}
-    try { ledger = await invoke('fn_stop_capture'); } catch (_) {}
+    try { await invoke('fn_stop_capture'); } catch (_) {}
     clearInterval(state.pollTimer);
     clearInterval(state.elapsedTimer);
+    // The capture thread flushes the partial chunk and writes the notes
+    // asynchronously; wait for it to finish before showing them.
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      try {
+        const st = await invoke('fn_capture_status');
+        if (!st.capturing) break;
+      } catch (_) { break; }
+      await new Promise(r => setTimeout(r, 1000));
+    }
     state.capturing = false;
-    enterDone(ledger);
+    enterDone(state.meetingId);
   });
 
   /* ---------------- done screen ---------------- */
 
-  const LEDGER_WORDS = {
-    Acked: ['Noted', true],
-    CapturedDiscardedLimit: ['Free allowance spent - not kept', false],
-    CaptureStoppedLimit: ['Free allowance spent - not captured', false],
-    PermanentFailure: ['Could not be sent', false],
-    RetryExhausted: ['Could not be sent after retries', false],
-  };
+  let viewingMeetingId = null;
 
-  function enterDone(ledger) {
+  async function enterDone(meetingId) {
     switchScreen('done');
-    const box = $('done-ledger');
-    box.innerHTML = '';
-    if (!ledger || !ledger.rows || ledger.rows.length === 0) {
+    viewingMeetingId = meetingId;
+    $('export-result').textContent = '';
+    $('done-title').textContent = 'Meeting finished';
+    const box = $('done-notes');
+    box.textContent = 'Assembling notes…';
+    try {
+      const doc = await invoke('fn_get_notes', { meetingId });
+      renderNotes(doc, box);
+      $('done-summary').textContent = '';
+    } catch (_) {
+      box.textContent = '';
       $('done-summary').textContent = 'The meeting ended before any part could be noted.';
-    } else {
-      const ok = ledger.rows.filter(r => r.state === 'Acked').length;
-      $('done-summary').textContent =
-        ok + ' of ' + ledger.rows.length + ' parts were noted.' +
-        (ledger.coverage_gap_count > 0
-          ? ' ' + ledger.coverage_gap_count + ' gap' + (ledger.coverage_gap_count > 1 ? 's' : '') +
-            ' in coverage - the notes say where.'
-          : ' Full coverage.');
-      for (const r of ledger.rows) {
-        const [label, good] = LEDGER_WORDS[r.state] || [r.state, false];
-        const row = document.createElement('div');
-        row.className = 'ledger-row';
-        const span = document.createElement('span');
-        span.textContent = fmtElapsed(r.start_s * 1000) + ' – ' + fmtElapsed(r.end_s * 1000);
-        const st = document.createElement('span');
-        st.className = good ? 'ledger-state-ok' : 'ledger-state-bad';
-        st.textContent = label;
-        row.appendChild(span); row.appendChild(st);
-        box.appendChild(row);
-      }
+    }
+  }
+
+  $('btn-export').addEventListener('click', async () => {
+    if (!viewingMeetingId) return;
+    try {
+      const path = await invoke('fn_export_notes', { meetingId: viewingMeetingId });
+      $('export-result').textContent = 'Saved: ' + path;
+    } catch (e) { $('export-result').textContent = String(e); }
+  });
+
+  async function loadPastMeetings() {
+    let meetings = [];
+    try { meetings = await invoke('fn_list_meetings'); } catch (_) {}
+    if (!meetings.length) { hide('past-section'); return; }
+    show('past-section');
+    const list = $('past-list');
+    list.innerHTML = '';
+    for (const m of meetings.slice(0, 8)) {
+      const row = document.createElement('div');
+      row.className = 'past-row';
+      const name = document.createElement('span');
+      name.textContent = m.id;
+      const date = document.createElement('span');
+      date.className = 'past-date';
+      date.textContent = m.modified_ms ? new Date(m.modified_ms).toLocaleString() : '';
+      row.appendChild(name); row.appendChild(date);
+      row.addEventListener('click', async () => {
+        switchScreen('done');
+        viewingMeetingId = m.id;
+        $('done-title').textContent = 'Meeting notes';
+        $('done-summary').textContent = '';
+        $('export-result').textContent = '';
+        try { renderNotes(await invoke('fn_get_notes', { meetingId: m.id }), $('done-notes')); }
+        catch (_) { $('done-notes').textContent = 'Could not load these notes.'; }
+      });
+      list.appendChild(row);
     }
   }
 
@@ -374,7 +421,7 @@
     state.windowTitle = null;
     setToggle($('toggle-window'), false);
     $('window-desc').textContent = 'Pick a window (Windows shows its own picker and a capture border). ' +
-      'Only the times slides changed are noted — no picture is kept.';
+      'Only the times slides changed are noted - no picture is kept.';
     if (state.capturing) renderScope(null);
   });
 

@@ -184,3 +184,20 @@ html, body {
 }
 .ledger-state-ok { color: var(--ok); font-weight: 600; }
 .ledger-state-bad { color: var(--danger); font-weight: 600; }
+
+/* ---------- notes view / past meetings ---------- */
+.notes-view {
+  background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
+  padding: 18px; margin-top: 14px; max-height: 320px; overflow-y: auto;
+  font-size: 13.5px; line-height: 1.55; white-space: pre-wrap; font-family: inherit;
+}
+.past-row {
+  display: flex; justify-content: space-between; align-items: center;
+  background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 14px; margin-top: 8px; cursor: pointer; font-size: 13.5px;
+}
+.past-row:hover { background: #f0f0f4; }
+.past-date { color: var(--ink-3); font-size: 12px; }
+.nv-h1 { font-size: 16px; font-weight: 700; margin: 4px 0 8px; }
+.nv-h2 { font-size: 14px; font-weight: 700; margin: 12px 0 6px; }
+.nv-gap { height: 6px; }

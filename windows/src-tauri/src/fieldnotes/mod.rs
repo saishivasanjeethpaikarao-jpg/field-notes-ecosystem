@@ -23,6 +23,7 @@ pub mod capture;
 pub mod helper;
 pub mod link;
 pub mod mic;
+pub mod notes;
 pub mod worker;
 
 use fn_client::consent::{CaptureScope, ConsentSet};
@@ -174,6 +175,9 @@ pub struct LedgerRowView {
     pub start_s: u32,
     pub end_s: u32,
     pub state: String,
+    /// The chunk's transcript (metadata text, never audio). Persisted with
+    /// the ledger so notes survive restarts, same as the Android app.
+    pub vtt: Option<String>,
 }
 
 fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
@@ -184,6 +188,7 @@ fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
             start_s: r.start_s,
             end_s: r.end_s,
             state: format!("{:?}", r.state),
+            vtt: r.vtt.clone(),
         })
         .collect();
     LedgerSnapshot {
@@ -379,7 +384,7 @@ pub fn fn_start_capture(
 
     let session_id = format!("{meeting_id}-{}", std::process::id());
     std::thread::spawn(move || {
-        run_capture(app, session_id, pid, language, bearer, mic_enabled, stop_rx);
+        run_capture(app, session_id, meeting_id, pid, language, bearer, mic_enabled, stop_rx);
     });
     Ok(())
 }
@@ -387,6 +392,7 @@ pub fn fn_start_capture(
 fn run_capture(
     app: AppHandle,
     session_id: String,
+    meeting_id: String,
     pid: u32,
     language: String,
     bearer: String,
@@ -522,6 +528,11 @@ fn run_capture(
     if let Err(e) = FnState::persist_ledger(&app, &snap) {
         let _ = app.emit("fn-capture-error", format!("ledger persist: {e}"));
     }
+    // Assemble and persist the meeting notes (transcript + slide markers +
+    // honest coverage). Audio is gone; the text is what stays.
+    if let Err(e) = notes::build_and_store(&app, &meeting_id, &language, &snap) {
+        let _ = app.emit("fn-capture-error", format!("notes: {e}"));
+    }
     finish_state(&app, "ended", Some(snap));
 }
 
@@ -585,5 +596,42 @@ impl FnState {
         let path = dir.join(format!("ledger-{}.json", snap.session_id));
         let json = serde_json::to_string_pretty(snap).map_err(|e| e.to_string())?;
         std::fs::write(path, json).map_err(|e| format!("write: {e}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn downmix_averages_channels() {
+        // L=1000, R=-1000 -> 0; L=R=32767 -> 32767
+        let src = [0xE8, 0x03, 0x18, 0xFC, 0xFF, 0x7F, 0xFF, 0x7F];
+        let mut dst = [0u8; 4];
+        downmix_stereo_s16(&src, &mut dst);
+        assert_eq!(i16::from_le_bytes([dst[0], dst[1]]), 0);
+        assert_eq!(i16::from_le_bytes([dst[2], dst[3]]), 32767);
+    }
+
+    #[test]
+    fn mix_mic_clamps_and_pads_silence() {
+        let mut lb = vec![30000i16; 4];
+        mix_mic(&mut lb, &[30000, 30000, 30000, 30000]); // hot mic: duck 0.7 + add, clamps at 32767
+        assert!(lb.iter().all(|&v| v == i16::MAX), "{lb:?}");
+        let mut quiet = vec![1000i16; 4];
+        mix_mic(&mut quiet, &[]); // mic shortfall pads as silence
+        assert_eq!(quiet, vec![1000i16; 4]);
+    }
+
+    #[test]
+    fn wav_header_is_well_formed() {
+        let pcm = vec![0u8; 3200]; // 0.1s of 16 kHz s16 mono
+        let wav = wav_bytes(&pcm);
+        assert_eq!(&wav[0..4], b"RIFF");
+        assert_eq!(&wav[8..12], b"WAVE");
+        assert_eq!(u16::from_le_bytes([wav[22], wav[23]]), 1); // mono
+        assert_eq!(u32::from_le_bytes([wav[24], wav[25], wav[26], wav[27]]), 16_000);
+        assert_eq!(u32::from_le_bytes([wav[40], wav[41], wav[42], wav[43]]), 3200);
+        assert_eq!(wav.len(), 44 + 3200);
     }
 }

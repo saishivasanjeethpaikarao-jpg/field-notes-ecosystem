@@ -64,7 +64,7 @@ const PROCESS_EVERY_NTH: u32 = 6;
 const MIN_MARK_GAP_S: f64 = 2.0;
 const SIG: usize = 48;
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct SlideMarker {
     pub t_offset_s: f64,
     /// sha256 of the 48x48 luminance signature. Metadata, NOT an image.
@@ -447,4 +447,103 @@ fn finish_window(app: &AppHandle, meeting_id: &str, markers: Vec<SlideMarker>, r
         "fn-window-capture-ended",
         serde_json::json!({ "markers": markers, "reason": reason }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Synthetic slide frames mirroring slide_change_poc.py: light slide,
+    /// dark header bar, bullet rows; B variant differs. Noise speckle and a
+    /// moving cursor must NOT fire; a real slide change MUST.
+    fn make_frame(w: usize, h: usize, variant: u8, noise_seed: u64, cursor: Option<(usize, usize)>) -> Vec<u8> {
+        let mut px = vec![0u8; w * h * 4];
+        let set = |px: &mut Vec<u8>, x: usize, y: usize, r: u8, g: u8, b: u8| {
+            let o = (y * w + x) * 4;
+            px[o] = b; px[o + 1] = g; px[o + 2] = r; px[o + 3] = 255;
+        };
+        for y in 0..h {
+            for x in 0..w {
+                set(&mut px, x, y, 250, 250, 248);
+            }
+        }
+        let bar_h = if variant == 0 { h / 6 } else { h / 3 };
+        let bar = if variant == 0 { (31u8, 78u8, 121u8) } else { (80u8, 30u8, 30u8) };
+        for y in 0..bar_h {
+            for x in 0..w {
+                set(&mut px, x, y, bar.0, bar.1, bar.2);
+            }
+        }
+        let bullets = if variant == 0 { 3 } else { 5 };
+        for i in 0..bullets {
+            let y = bar_h + 10 + i * 12;
+            for dy in 0..5 {
+                for dx in 0..5 {
+                    if y + dy < h && 12 + dx < w {
+                        set(&mut px, 12 + dx, y + dy, 30, 30, 30);
+                    }
+                }
+            }
+        }
+        // Noise speckle (deterministic xorshift, amplitude 9 like the PoC).
+        let mut s = noise_seed.max(1);
+        for _ in 0..300 {
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+            let x = (s as usize) % w;
+            s ^= s << 13; s ^= s >> 7; s ^= s << 17;
+            let y = (s as usize) % h;
+            let o = (y * w + x) * 4;
+            for c in 0..3 {
+                let v = px[o + c] as i16 + ((s as i16) % 19 - 9);
+                px[o + c] = v.clamp(0, 255) as u8;
+            }
+        }
+        if let Some((cx, cy)) = cursor {
+            for dy in 0..9 {
+                for dx in 0..6 {
+                    if cy + dy < h && cx + dx < w {
+                        set(&mut px, cx + dx, cy + dy, 20, 20, 20);
+                    }
+                }
+            }
+        }
+        px
+    }
+
+    #[test]
+    fn detects_slide_change_not_noise_or_cursor() {
+        let (w, h) = (96usize, 96usize);
+        let mut stream: Vec<(u8, Vec<u8>)> = Vec::new();
+        // Slide 0 for 15 frames, slide 1 for 15 frames (PoC shape).
+        for f in 0..15 {
+            stream.push((0, make_frame(w, h, 0, 1000 + f, Some(((f as usize * 5) % 80, 70)))));
+        }
+        for f in 0..15 {
+            stream.push((1, make_frame(w, h, 1, 2000 + f, Some(((f as usize * 7) % 80, 40)))));
+        }
+        let mut prev: Option<(u8, Vec<u8>)> = None;
+        let mut detected = 0;
+        let mut same_slide_max = 0.0f64;
+        let mut trans_min = f64::MAX;
+        for (variant, frame) in &stream {
+            let sig = signature(frame, w * 4, w, h);
+            if let Some((pv, psig)) = &prev {
+                let d = mean_abs_diff(psig, &sig);
+                if pv == variant {
+                    same_slide_max = same_slide_max.max(d);
+                } else {
+                    trans_min = trans_min.min(d);
+                }
+                if d > DIFF_THRESHOLD {
+                    detected += 1;
+                }
+            }
+            prev = Some((*variant, sig));
+        }
+        assert_eq!(detected, 1, "exactly the one real transition must fire");
+        assert!(
+            trans_min > same_slide_max * 2.0,
+            "margin collapsed: transition {trans_min}, noise {same_slide_max}"
+        );
+    }
 }
