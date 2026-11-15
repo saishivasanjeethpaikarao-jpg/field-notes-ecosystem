@@ -58,8 +58,19 @@ jobs:
   fn-shell-check:
     runs-on: windows-latest
     timeout-minutes: 25
+    needs: fn-audio-helper
     steps:
       - uses: actions/checkout@v7
+      - name: Stage fn-audio-helper sidecar (real CI-built binary)
+        uses: actions/download-artifact@v7
+        with:
+          name: fn-audio-helper-internal-proof
+          path: helper-bin
+      - name: Place sidecar where tauri-build expects it
+        run: |
+          New-Item -ItemType Directory -Force windows\src-tauri\binaries | Out-Null
+          Copy-Item helper-bin\fn-audio-helper.exe windows\src-tauri\binaries\fn-audio-helper-x86_64-pc-windows-msvc.exe
+        shell: pwsh
       - name: Rust toolchain (preinstalled on the runner)
         run: rustup default stable
       - uses: Swatinem/rust-cache@v2
