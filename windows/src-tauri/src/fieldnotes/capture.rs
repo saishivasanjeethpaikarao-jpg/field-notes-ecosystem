@@ -69,6 +69,11 @@ pub struct SlideMarker {
     pub t_offset_s: f64,
     /// sha256 of the 48x48 luminance signature. Metadata, NOT an image.
     pub thumb_hash: String,
+    /// On-device OCR lines read at this slide change, when the owner turned
+    /// "Slide text notes" on. Text only; the frame itself is never kept.
+    /// None = OCR off or unavailable for this change.
+    #[serde(default)]
+    pub text: Option<Vec<String>>,
 }
 
 struct SharedMarkers {
@@ -81,6 +86,8 @@ struct SharedMarkers {
     /// (hysteresis: one change = one marker, not a burst).
     armed: AtomicBool,
     prev_sig: Mutex<Option<Vec<u8>>>,
+    /// Owner's per-meeting choice: read slide text on-device at each change.
+    ocr: bool,
     start: std::time::Instant,
 }
 
@@ -144,6 +151,7 @@ pub fn fn_pick_and_start_window_capture(
     app: AppHandle,
     state: State<'_, FnState>,
     meeting_id: String,
+    ocr_enabled: bool,
 ) -> Result<(), String> {
     if !wgc_supported() {
         return Err(
@@ -157,7 +165,7 @@ pub fn fn_pick_and_start_window_capture(
     // Owner HWND on the UI thread, before the capture thread spawns.
     let hwnd = main_hwnd(&app)?;
     let app2 = app.clone();
-    std::thread::spawn(move || run_window_capture(app2, hwnd, meeting_id));
+    std::thread::spawn(move || run_window_capture(app2, hwnd, meeting_id, ocr_enabled));
     Ok(())
 }
 
@@ -214,14 +222,14 @@ fn pick_window(hwnd: HWND) -> Result<Option<GraphicsCaptureItem>, String> {
     }
 }
 
-fn run_window_capture(app: AppHandle, hwnd: HWND, meeting_id: String) {
-    if let Err(e) = run_window_capture_inner(&app, hwnd, &meeting_id) {
+fn run_window_capture(app: AppHandle, hwnd: HWND, meeting_id: String, ocr_enabled: bool) {
+    if let Err(e) = run_window_capture_inner(&app, hwnd, &meeting_id, ocr_enabled) {
         let _ = app.emit("fn-capture-error", format!("window capture: {e}"));
         finish_window(&app, &meeting_id, Vec::new(), "error");
     }
 }
 
-fn run_window_capture_inner(app: &AppHandle, hwnd: HWND, meeting_id: &str) -> Result<(), String> {
+fn run_window_capture_inner(app: &AppHandle, hwnd: HWND, meeting_id: &str, ocr_enabled: bool) -> Result<(), String> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.ok();
 
     let Some(item) = pick_window(hwnd)? else {
@@ -304,6 +312,7 @@ fn run_window_capture_inner(app: &AppHandle, hwnd: HWND, meeting_id: &str) -> Re
         last_marker_ms: AtomicU64::new(0),
         armed: AtomicBool::new(true),
         prev_sig: Mutex::new(None),
+        ocr: ocr_enabled,
         start: std::time::Instant::now(),
     });
 
@@ -387,33 +396,59 @@ fn process_frame(
     let pixels =
         unsafe { std::slice::from_raw_parts(mapped.pData as *const u8, len.min(isize::MAX as usize)) };
     let sig = signature(pixels, row_pitch, width, height);
-    unsafe { d3d_context.Unmap(Some(&dst), 0) };
-    drop(staging);
 
-    let mut prev = s
-        .prev_sig
-        .lock()
-        .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
-    if let Some(p) = prev.as_ref() {
-        let d = mean_abs_diff(p, &sig);
-        if d < DIFF_THRESHOLD {
-            s.armed.store(true, Ordering::Relaxed);
-        } else if s.armed.swap(false, Ordering::Relaxed) {
-            let t = s.start.elapsed().as_secs_f64();
-            let last = s.last_marker_ms.swap(now_ms(), Ordering::Relaxed);
-            if now_ms().saturating_sub(last) as f64 >= MIN_MARK_GAP_S * 1000.0 {
-                let marker = SlideMarker {
-                    t_offset_s: t,
-                    thumb_hash: sha256_hex(&sig),
-                };
-                let _ = app.emit("fn-slide-change", marker.clone());
-                if let Ok(mut list) = s.list.lock() {
-                    list.push(marker);
+    // Decide on the change while the frame is still mapped, so slide text
+    // (when the owner enabled it) can be copied out before the GPU readback
+    // is released. The comparison itself only needs the 48x48 signature.
+    let mut changed = false;
+    let mut ocr_input: Option<(Vec<u8>, usize, usize)> = None;
+    {
+        let mut prev = s
+            .prev_sig
+            .lock()
+            .map_err(|_| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?;
+        if let Some(p) = prev.as_ref() {
+            let d = mean_abs_diff(p, &sig);
+            if d < DIFF_THRESHOLD {
+                s.armed.store(true, Ordering::Relaxed);
+            } else if s.armed.swap(false, Ordering::Relaxed) {
+                let last = s.last_marker_ms.load(Ordering::Relaxed);
+                if now_ms().saturating_sub(last) as f64 >= MIN_MARK_GAP_S * 1000.0 {
+                    changed = true;
+                    if s.ocr {
+                        let (packed, w, h) =
+                            super::ocr::downsample_bgra(pixels, row_pitch, width, height, 1600);
+                        if !packed.is_empty() {
+                            ocr_input = Some((packed, w, h));
+                        }
+                    }
                 }
             }
         }
+        *prev = Some(sig.clone());
     }
-    *prev = Some(sig);
+    unsafe { d3d_context.Unmap(Some(&dst), 0) };
+    drop(staging);
+
+    if changed {
+        let t = s.start.elapsed().as_secs_f64();
+        s.last_marker_ms.store(now_ms(), Ordering::Relaxed);
+        // OCR after Unmap: the packed copy above is plain CPU memory, so the
+        // engine never touches GPU resources. Failure keeps the timestamp
+        // marker with no text (honest absence, never a fabricated line).
+        let text = ocr_input.and_then(|(packed, w, h)| {
+            super::ocr::recognize_packed_frame(&packed, w, h).ok()
+        });
+        let marker = SlideMarker {
+            t_offset_s: t,
+            thumb_hash: sha256_hex(&sig),
+            text,
+        };
+        let _ = app.emit("fn-slide-change", marker.clone());
+        if let Ok(mut list) = s.list.lock() {
+            list.push(marker);
+        }
+    }
     Ok(())
 }
 

@@ -151,20 +151,26 @@ tauri-plugin-single-instance = "=2.3.7"
 # Selected-window capture (fieldnotes/capture.rs): Windows.Graphics.Capture
 # via windows-rs only - the OS picker is the sole selection path by design.
 [target.'cfg(target_os = "windows")'.dependencies]
+# windows 0.58 feature names carry no "Windows_" prefix (cargo's own
+# available-features list, run 43723080188 log 2026-11-15).
 windows = { version = "0.58", features = [
-    "Windows_Graphics_Capture",
-    "Windows_Graphics_DirectX",
-    "Windows_Graphics_DirectX_Direct3D11",
-    "Windows_Foundation",
-    "Windows_Win32_Foundation",
-    "Windows_Win32_Graphics_Direct3D",
-    "Windows_Win32_Graphics_Direct3D11",
-    "Windows_Win32_Graphics_Dxgi",
-    "Windows_Win32_Graphics_Dxgi_Common",
-    "Windows_Win32_System_WinRT",
-    "Windows_Win32_System_WinRT_Direct3D11",
-    "Windows_Win32_UI_Shell",
-    "Windows_Win32_UI_WindowsAndMessaging",
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Capture",
+    "Graphics_DirectX",
+    "Graphics_DirectX_Direct3D11",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_System_WinRT",
+    "Win32_System_WinRT_Direct3D11",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
 ] }
 futures-channel = "0.3.31"
 

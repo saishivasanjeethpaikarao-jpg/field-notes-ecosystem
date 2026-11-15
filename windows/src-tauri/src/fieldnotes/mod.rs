@@ -24,6 +24,8 @@ pub mod helper;
 pub mod link;
 pub mod mic;
 pub mod notes;
+pub mod ocr;
+pub mod smoke;
 pub mod worker;
 
 use fn_client::consent::{CaptureScope, ConsentSet};
@@ -61,6 +63,12 @@ impl FnState {
         if let Ok(mut inner) = self.inner.lock() {
             inner.bearer = Some(token);
         }
+    }
+
+    /// Borrow the device bearer for a Worker call (notes draft). None while
+    /// unlinked: the command then reports "not linked" without any request.
+    pub fn bearer(&self) -> Option<String> {
+        self.inner.lock().ok().and_then(|i| i.bearer.clone())
     }
 
     pub fn clear_bearer(&self) {

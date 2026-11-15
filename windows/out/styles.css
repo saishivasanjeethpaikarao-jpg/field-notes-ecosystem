@@ -201,3 +201,11 @@ html, body {
 .nv-h1 { font-size: 16px; font-weight: 700; margin: 4px 0 8px; }
 .nv-h2 { font-size: 14px; font-weight: 700; margin: 12px 0 6px; }
 .nv-gap { height: 6px; }
+
+/* AI notes draft review */
+.draft-box { margin: 18px 0 6px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 14px; }
+.draft-title { font-size: 17px; font-weight: 600; margin: 12px 0 8px; }
+.draft-group { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .75; margin: 14px 0 6px; }
+.draft-item { margin: 0 0 10px 2px; }
+.draft-item-text { font-size: 15px; line-height: 1.4; }
+.draft-quote { font-size: 13px; opacity: .65; border-left: 2px solid rgba(255,255,255,.25); padding-left: 8px; margin: 3px 0 0 6px; font-style: italic; }

@@ -15,7 +15,7 @@
       <div class="brand">
         <div class="brand-mark">FN</div>
         <h1>Field Notes</h1>
-        <p class="tagline">Meeting notes for the family. Nothing is kept on this laptop.</p>
+        <p class="tagline">Meeting notes for the family. No audio is saved on this laptop.</p>
       </div>
 
       <div id="link-idle">
@@ -62,9 +62,10 @@
 
       <label class="field-label" for="language">Spoken language</label>
       <select id="language" class="text-input">
-        <option value="en">English</option>
-        <option value="hi">Hindi</option>
+        <option value="auto" selected>Detect automatically (recommended)</option>
         <option value="te">Telugu</option>
+        <option value="hi">Hindi</option>
+        <option value="en">English</option>
       </select>
 
       <div class="section">
@@ -109,6 +110,19 @@
             and a capture border). Only the times slides changed are noted - no picture is kept.</div>
           </div>
           <div class="toggle" id="toggle-window" role="switch" aria-checked="false" tabindex="0">
+            <div class="toggle-knob"></div>
+          </div>
+        </div>
+
+        <!-- On-device slide text -->
+        <div class="capture-row" id="row-ocr">
+          <div class="capture-row-main">
+            <div class="capture-row-title">Slide text notes</div>
+            <div class="capture-row-desc" id="ocr-desc">Reads the text on each new slide, on this laptop
+            only (Windows' built-in reader). Nothing is uploaded and no picture is kept. Needs
+            Slide timestamps on.</div>
+          </div>
+          <div class="toggle" id="toggle-ocr" role="switch" aria-checked="false" tabindex="0">
             <div class="toggle-knob"></div>
           </div>
         </div>
@@ -165,6 +179,17 @@
       <h2 class="screen-title" id="done-title">Meeting finished</h2>
       <p class="body-text" id="done-summary"></p>
       <div id="done-notes" class="notes-view"></div>
+
+      <div class="draft-box" id="draft-box">
+        <button id="btn-draft" class="btn btn-secondary btn-large">Draft notes with AI</button>
+        <p class="fine-print">Sends this meeting's transcript text (never audio) to the family
+        service for a draft. You review every line, with its source quote, before anything is
+        saved. Drafts stop when the free daily notes allowance is spent.</p>
+        <div id="draft-status" class="body-text"></div>
+        <div id="draft-review" class="draft-review hidden"></div>
+        <button id="btn-apply-draft" class="btn btn-primary hidden">Add reviewed draft to notes</button>
+      </div>
+
       <p class="fine-print">No recording is saved on this laptop.</p>
       <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
       <p class="fine-print" id="export-result"></p>

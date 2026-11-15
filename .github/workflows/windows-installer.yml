@@ -50,6 +50,18 @@ jobs:
           projectPath: windows/src-tauri
           args: --bundles nsis
 
+      # Runtime proof beyond compile: the built exe starts and the fieldnotes
+      # module's pure seams run on a real Windows runner. No window, no
+      # device, no network, no model call (--fn-smoke exits before webview).
+      - name: Run the built exe smoke check (--fn-smoke)
+        shell: pwsh
+        run: |
+          $exe = "windows/src-tauri/target/release/field-notes.exe"
+          if (!(Test-Path $exe)) { Write-Error "built exe not found at $exe"; exit 1 }
+          $out = & $exe --fn-smoke 2>&1 | Out-String
+          Write-Output $out
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'FN_SMOKE_OK') { Write-Error "smoke check failed"; exit 1 }
+
       - name: Upload installer (internal artifact)
         uses: actions/upload-artifact@v7
         with:

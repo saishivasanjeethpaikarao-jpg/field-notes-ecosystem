@@ -24,6 +24,7 @@
     audioOn: false,
     micOn: false,
     windowOn: false,
+    ocrOn: false,
     windowTitle: null,
     meetingId: null,
     capturing: false,
@@ -207,7 +208,10 @@
     if (!state.windowOn) {
       // The OS picker is the consent: picking a window turns this on.
       try {
-        await invoke('fn_pick_and_start_window_capture', { meetingId: currentMeetingId() });
+        await invoke('fn_pick_and_start_window_capture', {
+          meetingId: currentMeetingId(),
+          ocrEnabled: state.ocrOn,
+        });
         // fn-window-picked / fn-window-capture-ended events finish the story.
       } catch (e) { $('setup-error').textContent = String(e); }
     } else {
@@ -215,9 +219,21 @@
     }
   }
 
+  function flipOcr() {
+    // On-device reading only (Windows' built-in OCR): no OS prompt, no upload.
+    state.ocrOn = !state.ocrOn;
+    setToggle($('toggle-ocr'), state.ocrOn);
+    if (state.ocrOn && !state.windowOn) {
+      $('setup-error').textContent = 'Slide text notes also needs Slide timestamps on (pick a window).';
+    } else {
+      $('setup-error').textContent = '';
+    }
+  }
+
   $('toggle-audio').addEventListener('click', flipAudio);
   $('toggle-mic').addEventListener('click', flipMic);
   $('toggle-window').addEventListener('click', flipWindow);
+  $('toggle-ocr').addEventListener('click', flipOcr);
 
   function currentMeetingId() {
     if (!state.meetingId) {
@@ -254,9 +270,12 @@
 
   function scopePills(st) {
     const pills = [];
-    if (st && st.scopeLabel) pills.push('Audio: ' + st.scopeLabel);
+    const scope = st && (st.scope_label || st.scopeLabel);
+    if (scope) pills.push('Audio: ' + scope);
     if (st && st.mic_live) pills.push('Your microphone');
-    if (state.windowOn && state.windowTitle) pills.push('Slides: ' + state.windowTitle);
+    const win = (st && st.window_label) || (state.windowOn && state.windowTitle);
+    if (win) pills.push('Slides: ' + win);
+    if (win && state.ocrOn) pills.push('Slide text: on this laptop');
     return pills;
   }
 
@@ -323,6 +342,7 @@
   async function enterDone(meetingId) {
     switchScreen('done');
     viewingMeetingId = meetingId;
+    draftReset();
     $('export-result').textContent = '';
     $('done-title').textContent = 'Meeting finished';
     const box = $('done-notes');
@@ -336,6 +356,115 @@
       $('done-summary').textContent = 'The meeting ended before any part could be noted.';
     }
   }
+
+  /* ------------ AI notes draft (owner-initiated, review before save) ------------ */
+
+  let currentDraft = null;
+
+  const DRAFT_GROUPS = [
+    ['findings', 'Key findings'],
+    ['observations', 'Observations'],
+    ['follow_ups', 'Follow-ups (suggestions, not commitments)'],
+    ['uncertainties', 'Uncertainties'],
+  ];
+
+  function draftReset() {
+    currentDraft = null;
+    $('draft-status').textContent = '';
+    const box = $('draft-review');
+    if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
+    const btn = $('btn-apply-draft');
+    if (btn) btn.classList.add('hidden');
+  }
+
+  function renderDraft(draft) {
+    const box = $('draft-review');
+    box.innerHTML = '';
+    const title = document.createElement('div');
+    title.className = 'draft-title';
+    title.textContent = draft.title || 'Draft notes';
+    box.appendChild(title);
+    let any = false;
+    for (const [key, label] of DRAFT_GROUPS) {
+      const items = Array.isArray(draft[key]) ? draft[key] : [];
+      if (!items.length) continue;
+      any = true;
+      const h = document.createElement('div');
+      h.className = 'draft-group';
+      h.textContent = label;
+      box.appendChild(h);
+      for (const it of items) {
+        const row = document.createElement('div');
+        row.className = 'draft-item';
+        const t = document.createElement('div');
+        t.className = 'draft-item-text';
+        t.textContent = it.text || '';
+        row.appendChild(t);
+        for (const q of (it.quotes || [])) {
+          const quote = document.createElement('div');
+          quote.className = 'draft-quote';
+          quote.textContent = '"' + q + '"';
+          row.appendChild(quote);
+        }
+        box.appendChild(row);
+      }
+    }
+    if (!any) {
+      const p = document.createElement('div');
+      p.className = 'body-text';
+      p.textContent = 'The draft found nothing it could support with source quotes.';
+      box.appendChild(p);
+      box.classList.remove('hidden');
+      return;
+    }
+    box.classList.remove('hidden');
+    $('btn-apply-draft').classList.remove('hidden');
+  }
+
+  function draftMarkdown(draft) {
+    let md = '### ' + (draft.title || 'Draft notes') + '\n\n';
+    for (const [key, label] of DRAFT_GROUPS) {
+      const items = Array.isArray(draft[key]) ? draft[key] : [];
+      if (!items.length) continue;
+      md += '**' + label + '**\n';
+      for (const it of items) {
+        md += '- ' + (it.text || '') + '\n';
+        for (const q of (it.quotes || [])) md += '  > "' + q + '"\n';
+      }
+      md += '\n';
+    }
+    return md;
+  }
+
+  $('btn-draft').addEventListener('click', async () => {
+    if (!viewingMeetingId) return;
+    draftReset();
+    $('draft-status').textContent = 'Asking the family service for a draft…';
+    try {
+      const draft = await invoke('fn_draft_notes', { meetingId: viewingMeetingId });
+      currentDraft = draft;
+      renderDraft(draft);
+      $('draft-status').textContent =
+        'Review the draft below. Every line shows the exact words it came from. Nothing is saved yet.';
+    } catch (e) {
+      $('draft-status').textContent = String(e);
+    }
+  });
+
+  $('btn-apply-draft').addEventListener('click', async () => {
+    if (!currentDraft || !viewingMeetingId) return;
+    try {
+      await invoke('fn_apply_draft', {
+        meetingId: viewingMeetingId,
+        sectionMarkdown: draftMarkdown(currentDraft),
+      });
+      $('draft-status').textContent = 'Draft added to the saved notes.';
+      $('draft-review').classList.add('hidden');
+      $('btn-apply-draft').classList.add('hidden');
+      const doc = await invoke('fn_get_notes', { meetingId: viewingMeetingId });
+      renderNotes(doc, $('done-notes'));
+    } catch (e) { $('draft-status').textContent = String(e); }
+  });
 
   $('btn-export').addEventListener('click', async () => {
     if (!viewingMeetingId) return;

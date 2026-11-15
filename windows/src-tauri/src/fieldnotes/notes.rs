@@ -11,7 +11,9 @@
 //! STATUS: pure functions unit-tested; file I/O static-reviewed only.
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, State};
+
+use super::FnState;
 
 fn safe_id(meeting_id: &str) -> String {
     meeting_id
@@ -52,9 +54,39 @@ pub fn build_and_store(
         .collect();
     let markers = read_markers(app, meeting_id);
     let doc = assemble_notes(meeting_id, language, &chunks, &markers);
-    let path = meetings_dir(app)?.join(format!("{}.md", safe_id(meeting_id)));
+    let dir = meetings_dir(app)?;
+    let path = dir.join(format!("{}.md", safe_id(meeting_id)));
     std::fs::write(&path, doc).map_err(|e| format!("write notes: {e}"))?;
+    // Plain stitched transcript, the exact input an on-demand AI draft is
+    // built from. Text only, never audio.
+    let plain = transcript_plain(&chunks);
+    std::fs::write(dir.join(format!("{}.transcript.txt", safe_id(meeting_id))), plain)
+        .map_err(|e| format!("write transcript: {e}"))?;
     Ok(path)
+}
+
+/// Plain transcript text in time order (the /v1/notes/draft input shape).
+pub fn transcript_plain(chunks: &[NoteChunk]) -> String {
+    let mut out = String::new();
+    for c in chunks {
+        if let Some(vtt) = &c.vtt {
+            let shifted = offset_vtt(vtt, c.start_s);
+            for line in shifted.lines() {
+                let t = line.trim();
+                if t.is_empty()
+                    || t.starts_with("WEBVTT")
+                    || t.starts_with("NOTE")
+                    || t.contains(" --> ")
+                    || t.chars().all(|ch| ch.is_ascii_digit())
+                {
+                    continue;
+                }
+                out.push_str(t);
+                out.push(' ');
+            }
+        }
+    }
+    out.trim().to_string()
 }
 
 /// Slide-change markers persisted by capture.rs (same field names).
@@ -125,6 +157,9 @@ pub struct NoteChunk {
 pub struct NoteMarker {
     pub t_offset_s: f64,
     pub thumb_hash: String,
+    /// On-device OCR lines read at this change (None = OCR off/unavailable).
+    #[serde(default)]
+    pub text: Option<Vec<String>>,
 }
 
 fn fmt_ts(seconds: f64) -> String {
@@ -181,8 +216,8 @@ pub fn assemble_notes(
     doc.push_str(&format!("Language: {language}\n"));
     let total = chunks.iter().map(|c| c.end_s).max().unwrap_or(0);
     doc.push_str(&format!("Duration: {}:{:02}\n\n", total / 60, total % 60));
-    doc.push_str("AI summary: none - the family transcription service keeps generative \
-                  summaries suspended, so review the transcript below.\n");
+    doc.push_str("AI notes: drafted only on demand, from this transcript, with source quotes \
+                  for review. Automatic summaries stay suspended on the family service.\n");
     doc.push_str("No audio is saved on this laptop.\n\n");
 
     doc.push_str("## Transcript\n\n");
@@ -219,7 +254,16 @@ pub fn assemble_notes(
         }
     }
     for m in markers {
-        entries.push((m.t_offset_s, "*[slide changed]*".to_string()));
+        let mut label = "*[slide changed]*".to_string();
+        if let Some(lines) = &m.text {
+            if !lines.is_empty() {
+                label.push_str("\n");
+                for line in lines {
+                    label.push_str(&format!("> {line}\n"));
+                }
+            }
+        }
+        entries.push((m.t_offset_s, label));
     }
     entries.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
     for (t, text) in &entries {
@@ -251,6 +295,107 @@ pub fn assemble_notes(
         }
     }
     doc
+}
+
+/* ---------- On-demand AI notes draft (reviewed family-service path) ---------- */
+
+/// Same explicit-consent token the reviewed Worker route requires
+/// (worker/src/notes_draft.js). It is a protocol token, not a secret: the
+/// consent itself is the owner's explicit tap on "Draft notes with AI".
+const NOTES_CONSENT: &str = "notes-text-cloudflare-2026-11-14-v1";
+const NOTES_PATH: &str = "/v1/notes/draft";
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DraftItem {
+    pub text: String,
+    pub source_ids: Vec<String>,
+    pub quotes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DraftNotes {
+    pub title: String,
+    pub findings: Vec<DraftItem>,
+    pub observations: Vec<DraftItem>,
+    pub follow_ups: Vec<DraftItem>,
+    pub uncertainties: Vec<DraftItem>,
+}
+
+#[derive(Deserialize)]
+struct DraftWireOk {
+    draft: DraftNotes,
+}
+
+#[derive(Deserialize)]
+struct DraftWireErr {
+    error: Option<String>,
+}
+
+/// On-demand, owner-initiated AI draft from the finished meeting transcript.
+/// Uses the reviewed Worker route: quote-verified output, idempotency key,
+/// neuron-budgeted, NO automatic retry. Text only - no audio ever leaves for
+/// drafting. The draft is shown for review; nothing is saved until the owner
+/// accepts it (fn_apply_draft).
+#[tauri::command]
+pub fn fn_draft_notes(
+    state: State<'_, FnState>,
+    app: AppHandle,
+    meeting_id: String,
+) -> Result<DraftNotes, String> {
+    let Some(token) = state.bearer() else {
+        return Err("This install is not linked to the family service yet.".into());
+    };
+    let path = meetings_dir(&app)?.join(format!("{}.transcript.txt", safe_id(&meeting_id)));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| "No finished transcript for this meeting yet. Stop the meeting first.".to_string())?;
+    if text.trim().is_empty() {
+        return Err("This meeting has no transcript text to draft from.".into());
+    }
+    let resp = reqwest::blocking::Client::new()
+        .post(format!("{}{NOTES_PATH}", super::worker::WORKER_BASE))
+        .bearer_auth(token)
+        .header("X-Notes-Consent", NOTES_CONSENT)
+        .json(&serde_json::json!({ "text": text }))
+        .send()
+        .map_err(|e| format!("draft request could not be sent: {e}"))?;
+    let status = resp.status().as_u16();
+    match status {
+        200 => {
+            let ok = resp
+                .json::<DraftWireOk>()
+                .map_err(|e| format!("draft response could not be read: {e}"))?;
+            Ok(ok.draft)
+        }
+        401 => Err("This install is no longer linked. Link it again from the start screen.".into()),
+        413 => Err("This transcript is too large for the free draft. The stitched transcript above is complete and can be reviewed directly.".into()),
+        429 => Err("The free daily notes allowance is spent. The stitched transcript above is still complete.".into()),
+        202 => Err(resp.json::<DraftWireErr>().ok().and_then(|e| e.error).unwrap_or_else(|| "An earlier draft attempt left no usable result; no automatic repeat was made.".into())),
+        502 => Err("No usable source-checked draft this time. The transcript above is unchanged; you can write notes from it.".into()),
+        other => Err(format!("draft service answered {other}; the transcript above is unchanged")),
+    }
+}
+
+/// Append an owner-reviewed draft section to the saved meeting notes. The
+/// frontend renders the review UI; this stores only what the owner accepted.
+#[tauri::command]
+pub fn fn_apply_draft(
+    app: AppHandle,
+    meeting_id: String,
+    section_markdown: String,
+) -> Result<(), String> {
+    if section_markdown.len() > 18_000 {
+        return Err("draft section too large".into());
+    }
+    let path = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
+    let mut doc = std::fs::read_to_string(&path)
+        .map_err(|_| "No saved notes for this meeting.".to_string())?;
+    doc.push_str("\n\n## AI notes draft (reviewed before saving)\n\n");
+    doc.push_str(section_markdown.trim());
+    doc.push('\n');
+    std::fs::write(&path, doc).map_err(|e| format!("save draft: {e}"))?;
+    Ok(())
 }
 
 #[cfg(test)]

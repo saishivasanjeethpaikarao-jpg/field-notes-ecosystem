@@ -491,6 +491,11 @@ pub fn get_language_preference_internal() -> Option<String> {
 }
 
 pub fn run() {
+    // Executable-startup proof for CI/owner: no window, no device, no network.
+    if std::env::args().any(|a| a == "--fn-smoke") {
+        std::process::exit(fieldnotes::smoke::run());
+    }
+
     let mut builder = tauri::Builder::default();
 
     #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -634,6 +639,8 @@ pub fn run() {
             fieldnotes::notes::fn_list_meetings,
             fieldnotes::notes::fn_get_notes,
             fieldnotes::notes::fn_export_notes,
+            fieldnotes::notes::fn_draft_notes,
+            fieldnotes::notes::fn_apply_draft,
             #[cfg(target_os = "windows")]
             fieldnotes::capture::fn_pick_and_start_window_capture,
             #[cfg(target_os = "windows")]
