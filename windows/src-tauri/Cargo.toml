@@ -124,6 +124,8 @@ bytes = { version = "1.9.0", features = ["serde"] }
 
 symphonia = { version = "0.5.4", features = ["aac", "isomp4", "mp3", "flac", "ogg", "vorbis", "pcm", "wav", "opt-simd"] }
 rand = "0.8.5"
+sha2 = "0.10"
+raw-window-handle = "0.6"
 rayon = "1.10"
 rubato = "0.15.0"
 ringbuf = "0.4.8"
@@ -145,6 +147,25 @@ tauri-plugin-process = "2.3.0"
 # Desktop-only single instance guard
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = "=2.3.7"
+
+# Selected-window capture (fieldnotes/capture.rs): Windows.Graphics.Capture
+# via windows-rs only - the OS picker is the sole selection path by design.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = [
+    "Windows_Graphics_Capture",
+    "Windows_Graphics_DirectX",
+    "Windows_Graphics_DirectX_Direct3D11",
+    "Windows_Foundation",
+    "Windows_Win32_Foundation",
+    "Windows_Win32_Graphics_Direct3D",
+    "Windows_Win32_Graphics_Direct3D11",
+    "Windows_Win32_Graphics_Dxgi",
+    "Windows_Win32_Graphics_Dxgi_Common",
+    "Windows_Win32_System_WinRT",
+    "Windows_Win32_System_WinRT_Direct3D11",
+    "Windows_Win32_UI_Shell",
+    "Windows_Win32_UI_WindowsAndMessaging",
+] }
 
 # macOS-specific dependencies with Metal GPU acceleration
 [target.'cfg(target_os = "macos")'.dependencies]

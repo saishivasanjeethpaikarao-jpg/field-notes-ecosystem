@@ -7,9 +7,9 @@
 //!   - Process picker: consent needs the user to pick WHICH app; audio
 //!     session enumeration (which processes are producing sound) is not
 //!     built. v1 start takes an explicit pid from the caller.
-//!   - Device link: the Desktop OAuth client decision is pending (parent,
-//!     16:35 report). Until then no bearer token exists and capture-start
-//!     refuses with "not linked".
+//!   - Device link: link.rs implements the Android-mirrored Google sign-in
+//!     (Desktop OAuth client, loopback + PKCE, nonce = install proof hash)
+//!     and arms the bearer on approval. Static-reviewed only; never run.
 //!   - Mic (father's own voice) is not mixed in v1; loopback captures only
 //!     what the meeting app plays back. Documented, not hidden.
 //!   - Whole-device fallback (helper ExcludeSelf) exists in helper.rs but
@@ -18,7 +18,10 @@
 //!     consent. Not silently available.
 //!   - Slide vision: gate only, can never be granted in this build.
 
+#[cfg(target_os = "windows")]
+pub mod capture;
 pub mod helper;
+pub mod link;
 pub mod mic;
 pub mod worker;
 
@@ -50,6 +53,87 @@ pub struct FnState {
     inner: Mutex<FnInner>,
 }
 
+impl FnState {
+    /// Arm the transcribe bearer after the service approves this install
+    /// (link.rs). The bearer is the install's device secret.
+    pub fn set_bearer(&self, token: String) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.bearer = Some(token);
+        }
+    }
+
+    pub fn clear_bearer(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.bearer = None;
+        }
+    }
+
+    // --- Selected-window capture session state (capture.rs) ---
+
+    pub fn is_window_capture_running(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|i| i.window_running)
+            .unwrap_or(false)
+    }
+
+    /// Record the exact-window grant the OS picker just collected and mark
+    /// the capture session live.
+    pub fn grant_window_scope(
+        &self,
+        meeting_id: &str,
+        title: String,
+        now: u64,
+    ) -> Result<(), String> {
+        let mut inner = self.inner.lock().map_err(|_| "state poisoned")?;
+        inner
+            .consent
+            .grant(meeting_id, CaptureScope::SelectedWindow { title: title.clone() }, now)
+            .map_err(|_| "window scope not grantable in this build".to_string())?;
+        inner.window_running = true;
+        inner.window_stop_requested = false;
+        inner.window_title = Some(title.clone());
+        inner.status.window_label = Some(title);
+        Ok(())
+    }
+
+    pub fn request_window_capture_stop(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.window_stop_requested = true;
+        }
+    }
+
+    /// Polled by the capture thread: true when a stop was requested (or the
+    /// state is unreadable, which must stop capture too - fail closed).
+    pub fn take_window_capture_stop(&self) -> bool {
+        self.inner
+            .lock()
+            .map(|i| i.window_stop_requested)
+            .unwrap_or(true)
+    }
+
+    pub fn window_capture_finished(&self) {
+        if let Ok(mut inner) = self.inner.lock() {
+            inner.window_running = false;
+            inner.window_stop_requested = false;
+            inner.window_title = None;
+            inner.status.window_label = None;
+        }
+    }
+
+    /// Revoke the per-meeting window grant when the session ends (the grant
+    /// never survives its meeting session).
+    pub fn revoke_window_scopes(&self, meeting_id: &str, now: u64) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if let Some(title) = inner.window_title.clone() {
+                inner
+                    .consent
+                    .revoke(meeting_id, &CaptureScope::SelectedWindow { title }, now);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct FnInner {
     consent: ConsentSet,
@@ -57,6 +141,9 @@ struct FnInner {
     stop_tx: Option<mpsc::Sender<()>>,
     status: FnStatus,
     last_ledger: Option<LedgerSnapshot>,
+    window_running: bool,
+    window_stop_requested: bool,
+    window_title: Option<String>,
 }
 
 #[derive(Clone, serde::Serialize, Default)]
@@ -70,6 +157,8 @@ pub struct FnStatus {
     /// Never implies speaker attribution after mixing (see mic.rs).
     pub mic_live: bool,
     pub last_event: Option<String>,
+    /// Scope fact only: the exact window title being captured, while live.
+    pub window_label: Option<String>,
 }
 
 /// Metadata-only ledger view for the UI and for persistence. NO audio.
@@ -275,7 +364,7 @@ pub fn fn_start_capture(
         return Err("microphone enabled but not consented for this meeting".into());
     }
     let Some(bearer) = inner.bearer.clone() else {
-        return Err("device not linked (Desktop sign-in pending decision)".into());
+        return Err("device not linked - link this laptop with Google first".into());
     };
 
     let (stop_tx, stop_rx) = mpsc::channel::<()>();

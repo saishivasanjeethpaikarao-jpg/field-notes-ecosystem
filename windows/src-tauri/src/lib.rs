@@ -625,7 +625,16 @@ pub fn run() {
             fieldnotes::fn_list_audio_apps,
             fieldnotes::fn_grant_audio_consent,
             fieldnotes::fn_revoke_audio_consent,
+            fieldnotes::fn_grant_mic_consent,
+            fieldnotes::fn_revoke_mic_consent,
             fieldnotes::fn_slide_vision_status,
+            fieldnotes::link::fn_link_status,
+            fieldnotes::link::fn_begin_google_link,
+            fieldnotes::link::fn_unlink_device,
+            #[cfg(target_os = "windows")]
+            fieldnotes::capture::fn_pick_and_start_window_capture,
+            #[cfg(target_os = "windows")]
+            fieldnotes::capture::fn_stop_window_capture,
             fieldnotes::fn_capture_status,
             fieldnotes::fn_start_capture,
             fieldnotes::fn_stop_capture,
