@@ -1,0 +1,38 @@
+# Field Notes Windows - frontend <-> shell IPC contract (v1, 2026-11-15)
+
+Status: integration prep. The Rust side (src/fieldnotes/) is compiler-checked
+only; nothing here has run at runtime. The Next.js frontend replaces
+out/index.html; this contract is what it builds against.
+
+## Commands (invoke)
+
+| Command | Args | Returns | Notes |
+|---|---|---|---|
+| fn_probe | - | ProbeResult { ok, supportsSystemAudio, supportsNativeCapture, error? } | Run at meeting-start screen entry; gates the audio toggle. OS floor: documented build 20348, empirical Win10 2004+; the helper probe is the truth. |
+| fn_grant_audio_consent | meetingId, appName, pid | () | Only from the audio toggle turning ON. Records the exact scope (this app, this meeting). |
+| fn_revoke_audio_consent | meetingId, appName, pid | () | Toggle OFF. |
+| fn_start_capture | meetingId, appName, pid, language | () | Refuses: no matching consent grant, no linked device, or session already running. |
+| fn_stop_capture | - | LedgerSnapshot \| null | Flushes the partial chunk; returns the metadata-only ledger. |
+| fn_capture_status | - | FnStatus { capturing, meetingId?, scopeLabel?, chunksAcked, chunksDiscarded, lastEvent? } | Poll fallback; prefer events. |
+| fn_slide_vision_status | - | { authorized: false, reason } | Always unauthorized in this build; the toggle renders disabled with this reason. |
+
+## Events (listen)
+
+- fn-chunk { idx, outcome } - per 10-minute chunk result (Acked / DailyLimit / PermanentFailure / RetryExhausted).
+- fn-capture-error string - helper or transport failure.
+- fn-capture-ended { last_event, coverage_gaps } - session finished; render coverage from the ledger.
+
+## UI wording rules (binding, from parent review 13:11)
+
+1. Audio toggle names the real scope: "Capture audio from <app> (selected app only)". Never "meeting-only" without naming the app; name the shared-browser risk (a browser playing non-meeting audio in the same process tree is captured).
+2. Local transient erasure wording: "No recording is saved on this laptop" - never imply anything about provider-side retention; Settings states the verified Worker behavior only.
+3. Both toggles (audio, selected-window) render OFF by default, every meeting. No implicit grants, no remembered consent across meetings.
+4. Slide vision toggle renders disabled with fn_slide_vision_status().reason.
+5. On 429/DailyLimit: say the free daily allowance is spent and capture has paused; do not suggest upgrades.
+
+## Not in this contract yet (visible gaps, do not fake)
+
+- Process picker: the frontend needs the list of apps producing audio to let the user pick one. Enumeration is not built; v1 passes an explicit pid. A helper-side list-sessions addition is the planned route.
+- Device link / Google sign-in: blocked on the Desktop OAuth client decision (pending with parent). Until then fn_start_capture returns "device not linked".
+- Selected-window screen capture (Windows.Graphics.Capture): consent scope exists in fn-client; no command yet.
+- Mic (father's own voice): not captured in v1; loopback carries meeting playback only.

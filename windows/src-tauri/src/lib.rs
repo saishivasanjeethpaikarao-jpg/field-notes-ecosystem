@@ -48,6 +48,7 @@ pub mod state;
 pub mod summary;
 pub mod tray;
 pub mod utils;
+pub mod fieldnotes;
 
 use audio::{list_audio_devices, AudioDevice, trigger_audio_permission};
 use log::{error as log_error, info as log_info};
@@ -515,6 +516,7 @@ pub fn run() {
             None::<notifications::manager::NotificationManager<tauri::Wry>>,
         )) as NotificationManagerState<tauri::Wry>)
         .manage(audio::init_system_audio_state())
+        .manage(fieldnotes::FnState::default())
         .manage(summary::summary_engine::ModelManagerState(Arc::new(tokio::sync::Mutex::new(None))))
         .setup(|_app| {
             let verbose = cfg!(debug_assertions)
@@ -619,6 +621,13 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            fieldnotes::fn_probe,
+            fieldnotes::fn_grant_audio_consent,
+            fieldnotes::fn_revoke_audio_consent,
+            fieldnotes::fn_slide_vision_status,
+            fieldnotes::fn_capture_status,
+            fieldnotes::fn_start_capture,
+            fieldnotes::fn_stop_capture,
             start_recording,
             stop_recording,
             is_recording,
