@@ -1,0 +1,55 @@
+name: windows-compile
+
+# Field Notes Windows compile/test proof (internal milestone only).
+# Compiles the dependency-free meeting-session client core (transient
+# in-memory audio protocol) and the MIT WASAPI process-loopback helper with
+# Field Notes' INCLUDE-mode patch. A compile pass is NOT working meeting
+# capture; artifacts stay internal until real behavior warrants delivery.
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ci/**'
+      - '.github/workflows/windows-compile.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-compile-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fn-client-tests:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (preinstalled on the runner)
+        run: rustup default stable
+      - name: cargo test (protocol core vs mocked Worker contract)
+        run: cargo test --manifest-path ci/fn-client/Cargo.toml
+      - name: cargo build --release (compile proof)
+        run: cargo build --release --manifest-path ci/fn-client/Cargo.toml
+
+  fn-audio-helper:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Compile INCLUDE/EXCLUDE process-loopback helper
+        run: cl /O2 /nologo ci\helper\windows-system-audio-helper.c /Fe:fn-audio-helper.exe ole32.lib mmdevapi.lib
+        shell: cmd
+      - name: Smoke test probe (JSON capability report)
+        run: |
+          $output = & .\fn-audio-helper.exe probe
+          Write-Host "Probe: $output"
+          if ($output -notmatch '"ok":') { Write-Error "probe failed"; exit 1 }
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: fn-audio-helper-internal-proof
+          path: fn-audio-helper.exe
+          retention-days: 14

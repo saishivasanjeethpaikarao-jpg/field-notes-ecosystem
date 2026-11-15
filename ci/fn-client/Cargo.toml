@@ -1,0 +1,11 @@
+[package]
+name = "fn-client"
+version = "0.1.0"
+edition = "2021"
+description = "Field Notes Windows meeting-session protocol client (transient in-memory audio)"
+license = "MIT"
+
+[dependencies]
+# Intentionally none: the protocol logic is dependency-free so the CI compile
+# milestone verifies the client core in isolation. The production crate will
+# add a real HTTP impl behind the same WorkerApi trait.

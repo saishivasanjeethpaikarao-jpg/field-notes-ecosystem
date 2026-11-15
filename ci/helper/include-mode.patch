@@ -1,0 +1,115 @@
+diff --git a/resources/windows-system-audio-helper.c b/resources/windows-system-audio-helper.c
+index e475664..6396c38 100644
+--- a/resources/windows-system-audio-helper.c
++++ b/resources/windows-system-audio-helper.c
+@@ -10,7 +10,7 @@
+  * Commands:
+  *   windows-system-audio-helper.exe probe
+  *     Prints a single JSON capability object to stdout and exits.
+- *   windows-system-audio-helper.exe start [--exclude-pid N] [--sample-rate N]
++ *   windows-system-audio-helper.exe start [--exclude-pid N | --include-pid N] [--sample-rate N]
+  *     Streams raw PCM (mono, 16-bit signed little-endian, --sample-rate Hz,
+  *     default 24000) to stdout. Emits line-delimited JSON events to stderr:
+  *       {"type":"start"} once capture is running,
+@@ -244,7 +244,8 @@ static CompletionHandler *create_completion_handler(void)
+  * ======================================================================== */
+ 
+ static HRESULT activate_process_loopback(
+-    DWORD excludePid, UINT32 sampleRate, IAudioClient **outClient, const char **outErrorCode)
++    DWORD targetPid, PROCESS_LOOPBACK_MODE loopbackMode,
++    UINT32 sampleRate, IAudioClient **outClient, const char **outErrorCode)
+ {
+     AUDIOCLIENT_ACTIVATION_PARAMS activationParams;
+     PROPVARIANT activateParams;
+@@ -261,9 +262,10 @@ static HRESULT activate_process_loopback(
+ 
+     ZeroMemory(&activationParams, sizeof(activationParams));
+     activationParams.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+-    activationParams.ProcessLoopbackParams.TargetProcessId = excludePid;
+-    activationParams.ProcessLoopbackParams.ProcessLoopbackMode =
+-        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
++    activationParams.ProcessLoopbackParams.TargetProcessId = targetPid;
++    /* INCLUDE mode hears only the target process tree (selected meeting app);
++     * EXCLUDE mode hears everything except the target (upstream default). */
++    activationParams.ProcessLoopbackParams.ProcessLoopbackMode = loopbackMode;
+ 
+     PropVariantInit(&activateParams);
+     activateParams.vt = VT_BLOB;
+@@ -434,7 +436,7 @@ static BOOL write_silence(size_t frames)
+     return TRUE;
+ }
+ 
+-static int run_capture(DWORD excludePid, UINT32 sampleRate)
++static int run_capture(DWORD targetPid, PROCESS_LOOPBACK_MODE loopbackMode, UINT32 sampleRate)
+ {
+     IAudioClient *audioClient = NULL;
+     IAudioCaptureClient *captureClient = NULL;
+@@ -454,7 +456,7 @@ static int run_capture(DWORD excludePid, UINT32 sampleRate)
+     HRESULT hr;
+     int exitCode = 0;
+ 
+-    hr = activate_process_loopback(excludePid, sampleRate, &audioClient, &errorCode);
++    hr = activate_process_loopback(targetPid, loopbackMode, sampleRate, &audioClient, &errorCode);
+     if (FAILED(hr)) {
+         emit_event("error", errorCode, "Process loopback activation failed (hr=0x%08lx)",
+                    (unsigned long)hr);
+@@ -653,8 +655,10 @@ static int run_probe(void)
+     const char *errorCode = NULL;
+     HRESULT hr;
+ 
+-    hr = activate_process_loopback(GetCurrentProcessId(), DEFAULT_SAMPLE_RATE, &audioClient,
+-                                   &errorCode);
++    /* Probe always checks EXCLUDE-mode capability against our own process. */
++    hr = activate_process_loopback(GetCurrentProcessId(),
++                                   PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE,
++                                   DEFAULT_SAMPLE_RATE, &audioClient, &errorCode);
+     if (FAILED(hr)) {
+         emit_probe_result(FALSE, errorCode, hr);
+         return 0;
+@@ -693,7 +697,8 @@ static BOOL WINAPI console_ctrl_handler(DWORD ctrlType)
+ int main(int argc, char *argv[])
+ {
+     const char *command = argc > 1 ? argv[1] : NULL;
+-    DWORD excludePid = GetCurrentProcessId();
++    DWORD targetPid = GetCurrentProcessId();
++    PROCESS_LOOPBACK_MODE loopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+     UINT32 sampleRate = DEFAULT_SAMPLE_RATE;
+     HRESULT hr;
+     int exitCode;
+@@ -701,19 +706,23 @@ int main(int argc, char *argv[])
+ 
+     if (!command || (strcmp(command, "probe") != 0 && strcmp(command, "start") != 0)) {
+         fprintf(stderr, "Usage: windows-system-audio-helper <probe|start> "
+-                        "[--exclude-pid N] [--sample-rate N]\n");
++                        "[--exclude-pid N | --include-pid N] [--sample-rate N]\n");
+         return 1;
+     }
+ 
+     for (i = 2; i < argc - 1; i++) {
+         if (strcmp(argv[i], "--exclude-pid") == 0) {
+-            excludePid = (DWORD)strtoul(argv[++i], NULL, 10);
++            targetPid = (DWORD)strtoul(argv[++i], NULL, 10);
++            loopbackMode = PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
++        } else if (strcmp(argv[i], "--include-pid") == 0) {
++            targetPid = (DWORD)strtoul(argv[++i], NULL, 10);
++            loopbackMode = PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE;
+         } else if (strcmp(argv[i], "--sample-rate") == 0) {
+             sampleRate = (UINT32)strtoul(argv[++i], NULL, 10);
+         }
+     }
+-    if (excludePid == 0 || sampleRate == 0) {
+-        fprintf(stderr, "Invalid --exclude-pid or --sample-rate value\n");
++    if (targetPid == 0 || sampleRate == 0) {
++        fprintf(stderr, "Invalid --exclude-pid, --include-pid or --sample-rate value\n");
+         return 1;
+     }
+ 
+@@ -739,7 +748,7 @@ int main(int argc, char *argv[])
+         } else {
+             emit_event("warning", "stdin_monitor_failed", "Parent-death detection unavailable");
+         }
+-        exitCode = run_capture(excludePid, sampleRate);
++        exitCode = run_capture(targetPid, loopbackMode, sampleRate);
+     }
+ 
+     CoUninitialize();
