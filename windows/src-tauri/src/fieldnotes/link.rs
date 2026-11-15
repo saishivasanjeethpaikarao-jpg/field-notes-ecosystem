@@ -121,7 +121,9 @@ pub fn proof_hash(secret: &str) -> String {
     sha256_hex(format!("Bearer {secret}").as_bytes())
 }
 
-fn post_json(
+/// pub(crate) so --fn-smoke-net can run this exact transport/parsing code
+/// against a local mock with a synthetic secret. Diagnostic mode only.
+pub(crate) fn post_json(
     client: &reqwest::blocking::Client,
     url: &str,
     body: &serde_json::Value,

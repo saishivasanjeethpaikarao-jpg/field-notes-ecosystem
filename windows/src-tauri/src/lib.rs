@@ -495,6 +495,17 @@ pub fn run() {
     if std::env::args().any(|a| a == "--fn-smoke") {
         std::process::exit(fieldnotes::smoke::run());
     }
+    // Diagnostics, explicit invocation only (CI gates). --fn-smoke-net takes
+    // a LOOPBACK mock base (refuses anything else); --fn-smoke-vision is a
+    // synthetic-frame OCR/WGC capability probe. Neither touches prod state.
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(i) = args.iter().position(|a| a == "--fn-smoke-net") {
+        let base = args.get(i + 1).cloned().unwrap_or_default();
+        std::process::exit(fieldnotes::smoke::run_net(&base));
+    }
+    if args.iter().any(|a| a == "--fn-smoke-vision") {
+        std::process::exit(fieldnotes::smoke::run_vision());
+    }
 
     let mut builder = tauri::Builder::default();
 

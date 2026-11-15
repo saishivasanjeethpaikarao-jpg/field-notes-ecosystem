@@ -14,6 +14,7 @@ pub struct FnWorkerApi {
     /// Desktop OAuth client decision is pending: every call then returns
     /// the Worker's own 401 shape and the UI shows "not linked".
     bearer: Option<String>,
+    base: String,
 }
 
 impl FnWorkerApi {
@@ -21,6 +22,21 @@ impl FnWorkerApi {
         FnWorkerApi {
             client: reqwest::blocking::Client::new(),
             bearer,
+            base: WORKER_BASE.to_string(),
+        }
+    }
+
+    /// Diagnostic-only construction against an explicit base URL, used by
+    /// `--fn-smoke-net` to run this real request/parsing code against a
+    /// local mock. The production path above has no override: no env var
+    /// or flag retargets the app, so no caller-supplied base or token can
+    /// leak through normal operation.
+    #[allow(dead_code)] // exercised by the CI smoke-net gate
+    pub(crate) fn with_base(bearer: Option<String>, base: &str) -> Self {
+        FnWorkerApi {
+            client: reqwest::blocking::Client::new(),
+            bearer,
+            base: base.trim_end_matches('/').to_string(),
         }
     }
 
@@ -47,7 +63,7 @@ impl WorkerApi for FnWorkerApi {
         };
         let resp = self
             .client
-            .post(format!("{WORKER_BASE}/v1/transcribe"))
+            .post(format!("{}/v1/transcribe", self.base))
             .bearer_auth(token)
             .header("X-Audio-Language", language)
             .header("X-Note-Id", note_id)

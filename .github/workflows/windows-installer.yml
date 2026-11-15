@@ -62,6 +62,64 @@ jobs:
           Write-Output $out
           if ($LASTEXITCODE -ne 0 -or $out -notmatch 'FN_SMOKE_OK') { Write-Error "smoke check failed"; exit 1 }
 
+      # Real request-construction/parsing code against a loopback mock of
+      # the Worker contract. Synthetic data only; gating: a failure here is
+      # a client-code defect.
+      - name: Mock Worker roundtrip (--fn-smoke-net)
+        shell: pwsh
+        run: |
+          $mock = Start-Process python -ArgumentList "ci/mock_worker.py","8787" -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          $out = & "windows/src-tauri/target/release/field-notes.exe" --fn-smoke-net http://127.0.0.1:8787 2>&1 | Out-String
+          Write-Output $out
+          Stop-Process -Id $mock.Id -Force -ErrorAction SilentlyContinue
+          if ($LASTEXITCODE -ne 0 -or $out -notmatch 'FN_SMOKE_NET_OK') { Write-Error "smoke-net failed"; exit 1 }
+
+      # Capability probe: synthetic GDI text frame through the real
+      # Windows.Media.Ocr path + WGC support line. Diagnostics only
+      # (continue-on-error): a session without OCR/WGC is a platform
+      # constraint to report, not waived.
+      - name: Vision capability probe (--fn-smoke-vision)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $out = & "windows/src-tauri/target/release/field-notes.exe" --fn-smoke-vision 2>&1 | Out-String
+          Write-Output $out
+
+      # Startup evidence on a real Windows session: does the built exe open
+      # its window? Captures process state, window title/handle, and a real
+      # desktop screenshot (uploaded below). Diagnostics only; a missing or
+      # failed window remains a delivery blocker in the report regardless.
+      - name: GUI startup probe (window title + screenshot)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $exe = "windows/src-tauri/target/release/field-notes.exe"
+          $p = Start-Process $exe -PassThru
+          Start-Sleep -Seconds 30
+          $p.Refresh()
+          if ($p.HasExited) { Write-Output "FN_GUI_EXIT code=$($p.ExitCode)" }
+          else { Write-Output "FN_GUI_ALIVE pid=$($p.Id) hwnd=$($p.MainWindowHandle) title='$($p.MainWindowTitle)'" }
+          try {
+            Add-Type -AssemblyName System.Windows.Forms,System.Drawing
+            $vs = [System.Windows.Forms.SystemInformation]::VirtualScreen
+            $bmp = New-Object System.Drawing.Bitmap $vs.Width, $vs.Height
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $g.CopyFromScreen($vs.Left, $vs.Top, 0, 0, $bmp.Size)
+            $bmp.Save("fn-gui-probe.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            Write-Output "FN_GUI_SHOT saved $($vs.Width)x$($vs.Height)"
+          } catch { Write-Output "FN_GUI_SHOT failed: $($_.Exception.Message)" }
+          if (!$p.HasExited) { Stop-Process -Id $p.Id -Force }
+
+      - name: Upload GUI probe screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fn-gui-probe
+          path: fn-gui-probe.png
+          retention-days: 14
+          if-no-files-found: warn
+
       - name: Upload installer (internal artifact)
         uses: actions/upload-artifact@v7
         with:
