@@ -42,11 +42,14 @@ pub fn downsample_bgra(
     let out_w = ((width as f64 * scale).round() as usize).max(1);
     let out_h = ((height as f64 * scale).round() as usize).max(1);
     let mut out = vec![0u8; out_w * out_h * 4];
+    // Center-aligned nearest sampling: the -0.5 keeps each output pixel on
+    // the source pixel at the CENTER of its box (identity at scale 1.0).
+    // Without it, downscaled frames sample half a source pixel off.
     for oy in 0..out_h {
-        let sy = ((oy as f64 + 0.5) / scale).min(height as f64 - 1.0) as usize;
+        let sy = ((oy as f64 + 0.5) / scale - 0.5).max(0.0).min(height as f64 - 1.0) as usize;
         let row = sy * row_pitch;
         for ox in 0..out_w {
-            let sx = ((ox as f64 + 0.5) / scale).min(width as f64 - 1.0) as usize;
+            let sx = ((ox as f64 + 0.5) / scale - 0.5).max(0.0).min(width as f64 - 1.0) as usize;
             let s = row + sx * 4;
             let d = (oy * out_w + ox) * 4;
             if s + 4 <= bgra.len() {
@@ -146,13 +149,15 @@ mod tests {
         let (out, w, h) = downsample_bgra(&src, pitch, width, height, 2);
         assert_eq!((w, h), (2, 1));
         assert_eq!(out.len(), 2 * 1 * 4);
-        // First output pixel samples nearest source: sx for ox=0 at scale 0.5
-        // is ((0.5)/0.5)=1 -> source x=1, y=0 -> B=1, G=101.
-        assert_eq!(out[0], 1);
-        assert_eq!(out[1], 101);
+        // Center-aligned mapping at scale 0.5: out px0 -> src x=0, y=0
+        // (B=0, G=100); out px1 -> src x=2 (B=2, G=102).
+        assert_eq!(out[0], 0);
+        assert_eq!(out[1], 100);
         assert_eq!(out[2], 255);
+        assert_eq!(out[4], 2);
+        assert_eq!(out[5], 102);
         // No padding bytes leak into the packed output.
-        assert!(out.windows(4).all(|px| px[2] == 255));
+        assert!(out.chunks_exact(4).all(|px| px[2] == 255));
     }
 
     #[test]

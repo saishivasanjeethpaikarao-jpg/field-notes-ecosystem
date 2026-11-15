@@ -381,7 +381,7 @@
     const box = $('draft-review');
     if (box) { box.innerHTML = ''; box.classList.add('hidden'); }
     const btn = $('btn-apply-draft');
-    if (btn) { btn.classList.add('hidden'); btn.disabled = false; }
+    if (btn) { btn.classList.add('hidden'); btn.disabled = true; btn.textContent = 'Add reviewed draft to notes'; }
     draftKeep.clear();
   }
 
@@ -389,14 +389,18 @@
     const box = $('draft-review');
     box.innerHTML = '';
     draftKeep.clear();
+    const tag = document.createElement('div');
+    tag.className = 'draft-label';
+    tag.textContent = 'DRAFT - not saved. Read every line before keeping it.';
+    box.appendChild(tag);
     const title = document.createElement('div');
     title.className = 'draft-title';
     title.textContent = draft.title || 'Draft notes';
     box.appendChild(title);
     const hint = document.createElement('div');
     hint.className = 'draft-hint';
-    hint.textContent = 'Check each line against its quote. A quote proves the words were said - ' +
-      'it cannot prove the line means the same thing. Untick any line the quote does not support.';
+    hint.textContent = 'Tick only the lines you have read and confirmed against their quote. ' +
+      'A quote proves the words were said - it cannot prove the line means the same thing.';
     box.appendChild(hint);
     let any = false;
     let idx = 0;
@@ -410,18 +414,20 @@
       box.appendChild(h);
       for (const it of items) {
         const myIdx = idx++;
-        draftKeep.add(myIdx);
         const row = document.createElement('div');
         row.className = 'draft-item';
         const check = document.createElement('input');
         check.type = 'checkbox';
-        check.checked = true;
+        check.checked = false;
         check.className = 'draft-item-check';
         check.title = 'Keep this line in the notes';
         check.addEventListener('change', () => {
           if (check.checked) draftKeep.add(myIdx); else draftKeep.delete(myIdx);
           row.classList.toggle('draft-item-dropped', !check.checked);
           $('btn-apply-draft').disabled = draftKeep.size === 0;
+          $('btn-apply-draft').textContent = draftKeep.size === 0
+            ? 'Add reviewed draft to notes'
+            : 'Add ' + draftKeep.size + ' reviewed line' + (draftKeep.size === 1 ? '' : 's') + ' to notes';
         });
         row.appendChild(check);
         const body = document.createElement('div');
@@ -449,7 +455,10 @@
       return;
     }
     box.classList.remove('hidden');
-    $('btn-apply-draft').classList.remove('hidden');
+    const applyBtn = $('btn-apply-draft');
+    applyBtn.classList.remove('hidden');
+    applyBtn.disabled = true;
+    applyBtn.textContent = 'Add reviewed draft to notes';
   }
 
   function draftMarkdown(draft) {
