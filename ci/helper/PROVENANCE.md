@@ -9,10 +9,14 @@ windows-system-audio-helper.c is vendored from OpenWhispr (MIT, copyright
   so Field Notes captures ONLY the selected meeting process tree instead of
   the whole device mix (user's narrow-capture intent). Default behavior is
   unchanged (EXCLUDE self).
-- Platform requirement for process loopback activation params: Windows 11
-  22H2+ on desktop (Windows 10 Build 20348 = Server 2022 per MS docs
-  https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params).
-  Older systems must not use this helper; the app's OS check gates it.
+- Platform support for process loopback activation params: documented floor
+  Windows 10 Build 20348 per MS docs (every desktop Win11 is above it; Win10
+  desktop is below), empirically working since Win10 2004 with the Win11 SDK
+  header (win-capture-audio#14, with a Win10 re-activation caveat the app
+  sidesteps by using one helper process per capture session).
+  https://learn.microsoft.com/en-us/windows/win32/api/audioclientactivationparams/ns-audioclientactivationparams-audioclient_process_loopback_params
+  The app gates the feature on the helper's runtime probe result, not an OS
+  version check.
 - Security review: WASAPI capture only; no network, no disk writes of audio
   (streams PCM to stdout), no persistence. MIT license permits modification
   and redistribution with the copyright notice retained (kept in-file and in

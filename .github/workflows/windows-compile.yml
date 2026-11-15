@@ -11,6 +11,7 @@ on:
   push:
     paths:
       - 'ci/**'
+      - 'windows/**'
       - '.github/workflows/windows-compile.yml'
 
 permissions:
@@ -52,4 +53,26 @@ jobs:
         with:
           name: fn-audio-helper-internal-proof
           path: fn-audio-helper.exe
+          retention-days: 14
+
+  fn-shell-check:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rust toolchain (preinstalled on the runner)
+        run: rustup default stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: windows/src-tauri
+          key: fn-shell
+      - name: cargo check (Meetily-derived shell after Field Notes strip)
+        run: cargo check --manifest-path windows/src-tauri/Cargo.toml --message-format short 2>&1 | Tee-Object -FilePath fn-shell-check.log; exit $LASTEXITCODE
+        shell: pwsh
+      - name: Upload check log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fn-shell-check-log
+          path: fn-shell-check.log
           retention-days: 14

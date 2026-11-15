@@ -1,3 +1,6 @@
+pub mod device_link;
+pub mod consent;
+
 //! Field Notes Windows meeting-session protocol client, dependency-free core.
 //!
 //! Semantics proven by the Python PoC (meeting_session_v3.py):
