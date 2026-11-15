@@ -12,10 +12,11 @@ out/index.html; this contract is what it builds against.
 | fn_list_audio_apps | - | AudioSessionInfo[] { pid, name, state } | Process picker data: processes holding sessions on the default render endpoint. Show "active" first; the chosen pid feeds fn_grant_audio_consent AND fn_start_capture - consent never covers a different app. |
 | fn_grant_audio_consent | meetingId, appName, pid | () | Only from the audio toggle turning ON. Records the exact scope (this app, this meeting). |
 | fn_revoke_audio_consent | meetingId, appName, pid | () | Toggle OFF. |
-| fn_start_capture | meetingId, appName, pid, language | () | Refuses: no matching consent grant, no linked device, or session already running. |
+| fn_start_capture | meetingId, appName, pid, language, micEnabled | () | Refuses: no matching consent grant, no linked device, or session already running. |
 | fn_stop_capture | - | LedgerSnapshot \| null | Flushes the partial chunk; returns the metadata-only ledger. |
 | fn_capture_status | - | FnStatus { capturing, meetingId?, scopeLabel?, chunksAcked, chunksDiscarded, lastEvent? } | Poll fallback; prefer events. |
 | fn_slide_vision_status | - | { authorized: false, reason } | Always unauthorized in this build; the toggle renders disabled with this reason. |
+| fn_grant_mic_consent / fn_revoke_mic_consent | meetingId | () | The owner's own microphone: independent toggle, default OFF, per meeting. Required for complete notes (the owner's voice never reaches loopback playback). Mic-enabled start REFUSES without this grant - never silently proceeds without the owner's voice. |
 
 ## Events (listen)
 
@@ -36,4 +37,4 @@ out/index.html; this contract is what it builds against.
 - Process picker backend exists (helper list-sessions + fn_list_audio_apps, compiler-checked only, never run); the picker UI itself is frontend work. Audio format note: the helper emits s16 stereo at the requested rate; the shell requests 16 kHz and downmixes to mono before chunking (600s mono s16 = 19.2 MB, under the Worker caps; stereo 600s would violate the 25 MB body cap).
 - Device link / Google sign-in: blocked on the Desktop OAuth client decision (pending with parent). Until then fn_start_capture returns "device not linked".
 - Selected-window screen capture (Windows.Graphics.Capture): consent scope exists in fn-client; no command yet.
-- Mic (father's own voice): not captured in v1; loopback carries meeting playback only.
+- Mic: consent/capture/mixing implemented (mic.rs: cpal default input, created ONLY inside a consented started session so the OS prompt never appears uninvited; ducking mix into the mono chunk). Speaker-source honesty: after mixing, no attribution claim beyond the Worker's own diarization; FnStatus.mic_live is a scope fact only. Static-reviewed; runtime check uses NON-private test audio only.

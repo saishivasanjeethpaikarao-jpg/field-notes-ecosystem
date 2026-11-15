@@ -19,6 +19,7 @@
 //!   - Slide vision: gate only, can never be granted in this build.
 
 pub mod helper;
+pub mod mic;
 pub mod worker;
 
 use fn_client::consent::{CaptureScope, ConsentSet};
@@ -65,6 +66,9 @@ pub struct FnStatus {
     pub scope_label: Option<String>,
     pub chunks_acked: u32,
     pub chunks_discarded: u32,
+    /// Scope fact only: the owner's mic was consented and live this session.
+    /// Never implies speaker attribution after mixing (see mic.rs).
+    pub mic_live: bool,
     pub last_event: Option<String>,
 }
 
@@ -107,6 +111,26 @@ fn downmix_stereo_s16(src: &[u8], dst: &mut [u8]) {
         let r = i16::from_le_bytes([frame[2], frame[3]]) as i32;
         let m = ((l + r) / 2) as i16;
         out.copy_from_slice(&m.to_le_bytes());
+    }
+}
+
+/// Mix the owner's mic into one second of loopback mono. Loopback ducks to
+/// 70% whenever the mic is audibly hot (same idea as Meetily's ffmpeg_mixer
+/// RMS ducking, simplified). Mic shortfall (callback behind) pads as silence.
+/// After this mix, source separation is gone - no speaker-attribution claim.
+fn mix_mic(loopback: &mut [i16], mic_samples: &[i16]) {
+    let rms = if mic_samples.is_empty() {
+        0.0
+    } else {
+        (mic_samples.iter().map(|&v| (v as f64) * (v as f64)).sum::<f64>()
+            / mic_samples.len() as f64)
+            .sqrt()
+    };
+    let duck = if rms > 500.0 { 0.7 } else { 1.0 };
+    for (i, lb) in loopback.iter_mut().enumerate() {
+        let mv = mic_samples.get(i).copied().unwrap_or(0) as i32;
+        let mixed = (*lb as f32 * duck) as i32 + mv;
+        *lb = mixed.clamp(i16::MIN as i32, i16::MAX as i32) as i16;
     }
 }
 
@@ -182,6 +206,32 @@ pub fn fn_revoke_audio_consent(
     Ok(())
 }
 
+/// Record/revoke the owner's microphone consent for one meeting. Independent
+/// of app-audio consent: both toggles default OFF and grant separately.
+#[tauri::command]
+pub fn fn_grant_mic_consent(state: State<'_, FnState>, meeting_id: String) -> Result<(), String> {
+    let mut inner = state.inner.lock().map_err(|_| "state poisoned")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    inner
+        .consent
+        .grant(&meeting_id, CaptureScope::Microphone, now)
+        .map_err(|_| "scope not grantable in this build".to_string())
+}
+
+#[tauri::command]
+pub fn fn_revoke_mic_consent(state: State<'_, FnState>, meeting_id: String) -> Result<(), String> {
+    let mut inner = state.inner.lock().map_err(|_| "state poisoned")?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    inner.consent.revoke(&meeting_id, &CaptureScope::Microphone, now);
+    Ok(())
+}
+
 /// Slide-vision status for the UI: always unauthorized in this build.
 /// Exists so the toggle can render disabled with its honest reason.
 #[tauri::command]
@@ -206,6 +256,7 @@ pub fn fn_start_capture(
     app_name: String,
     pid: u32,
     language: String,
+    mic_enabled: bool,
 ) -> Result<(), String> {
     let mut inner = state.inner.lock().map_err(|_| "state poisoned")?;
     if inner.stop_tx.is_some() {
@@ -218,6 +269,11 @@ pub fn fn_start_capture(
     if !inner.consent.is_granted(&meeting_id, &scope) {
         return Err("no consent grant for this app in this meeting".into());
     }
+    if mic_enabled && !inner.consent.is_granted(&meeting_id, &CaptureScope::Microphone) {
+        // Requested but not consented: refuse the whole start rather than
+        // silently capture a meeting without the owner's voice.
+        return Err("microphone enabled but not consented for this meeting".into());
+    }
     let Some(bearer) = inner.bearer.clone() else {
         return Err("device not linked (Desktop sign-in pending decision)".into());
     };
@@ -228,12 +284,13 @@ pub fn fn_start_capture(
         capturing: true,
         meeting_id: Some(meeting_id.clone()),
         scope_label: Some(format!("{app_name} (selected app only)")),
+        mic_live: mic_enabled,
         ..FnStatus::default()
     };
 
     let session_id = format!("{meeting_id}-{}", std::process::id());
     std::thread::spawn(move || {
-        run_capture(app, session_id, pid, language, bearer, stop_rx);
+        run_capture(app, session_id, pid, language, bearer, mic_enabled, stop_rx);
     });
     Ok(())
 }
@@ -244,6 +301,7 @@ fn run_capture(
     pid: u32,
     language: String,
     bearer: String,
+    mic_enabled: bool,
     stop_rx: mpsc::Receiver<()>,
 ) {
     enum End {
@@ -256,16 +314,32 @@ fn run_capture(
     let api = worker::FnWorkerApi::new(Some(bearer));
     let mut session = MeetingSession::new(&api, ThreadSleeper, &session_id, &language);
 
+    // Mic first: if the owner consented to mic but it cannot start, the
+    // session must not begin - otherwise their voice is silently missing.
+    let mic = if mic_enabled {
+        match mic::start(SAMPLE_RATE) {
+            Ok(m) => Some(m),
+            Err(e) => {
+                finish_state(&app, &format!("mic unavailable, capture not started: {e}"), None);
+                return;
+            }
+        }
+    } else {
+        None
+    };
+
     let mut helper = match helper::HelperSession::start(
         &helper::CaptureTarget::IncludeProcess(pid),
         SAMPLE_RATE,
     ) {
         Ok(h) => h,
         Err(e) => {
+            if let Some(m) = mic { m.stop(); }
             finish_state(&app, &e, None);
             return;
         }
     };
+    let mut mic = mic;
 
     let mut idx: u32 = 0;
     let mut mono = vec![0u8; MONO_CHUNK_BYTES];
@@ -279,7 +353,14 @@ fn run_capture(
             break;
         }
         match helper.read_pcm(&mut stereo_block) {
-            Ok(true) => downmix_stereo_s16(&stereo_block, &mut mono[mono_filled..mono_filled + STEREO_BLOCK_BYTES / 2]),
+            Ok(true) => {
+                let dst = &mut mono[mono_filled..mono_filled + STEREO_BLOCK_BYTES / 2];
+                downmix_stereo_s16(&stereo_block, dst);
+                if let Some(m) = mic.as_ref() {
+                    let raw = m.take(SAMPLE_RATE as usize);
+                    mix_mic(dst, &raw);
+                }
+            }
             Ok(false) => {
                 end = End::HelperEnded;
                 break;
@@ -315,6 +396,7 @@ fn run_capture(
     }
 
     helper.stop();
+    if let Some(m) = mic { m.stop(); }
 
     match end {
         End::UserStop | End::HelperEnded => {
