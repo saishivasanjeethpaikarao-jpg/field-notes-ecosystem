@@ -433,13 +433,18 @@ mod tests {
                 vtt: None,
             },
         ];
-        let markers = vec![NoteMarker { t_offset_s: 62.0, thumb_hash: "abc".into() }];
+        let markers = vec![NoteMarker {
+            t_offset_s: 62.0,
+            thumb_hash: "abc".into(),
+            text: Some(vec!["PADDY WEEK 6".into()]),
+        }];
         let doc = assemble_notes("team-sync", "en", &chunks, &markers);
         assert!(doc.contains("# Field Notes - team-sync"));
         assert!(doc.contains("**[00:01]** First words."), "{doc}");
         assert!(doc.contains("**[01:02]** *[slide changed]*"), "{doc}");
+        assert!(doc.contains("> PADDY WEEK 6"), "{doc}");
         assert!(doc.contains("10:00 - 20:00: free daily allowance spent"), "{doc}");
-        assert!(doc.contains("summaries suspended"));
+        assert!(doc.contains("summaries stay suspended"), "{doc}");
         // Markers are interleaved in time order: slide at 1:02 after first cue.
         let cue_pos = doc.find("First words.").unwrap();
         let slide_pos = doc.find("[slide changed]").unwrap();
