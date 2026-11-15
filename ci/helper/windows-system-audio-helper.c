@@ -33,6 +33,7 @@
 #include <mmdeviceapi.h>
 #include <audioclient.h>
 #include <endpointvolume.h>
+#include <audiopolicy.h>
 #include <fcntl.h>
 #include <io.h>
 #include <stdarg.h>
@@ -101,6 +102,14 @@ DEFINE_GUID(HELPER_IID_IMMDeviceEnumerator,
     0xa95664d2, 0x9614, 0x4f35, 0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6);
 DEFINE_GUID(HELPER_IID_IAudioMeterInformation,
     0xc02216f6, 0x8c67, 0x4b5b, 0x9d, 0x00, 0xd0, 0x08, 0xe7, 0x3e, 0x00, 0x64);
+
+/* Audio-session enumeration for the Field Notes process picker: lists the
+ * processes currently holding a session on the default render endpoint so
+ * the user can pick WHICH app's audio to capture (INCLUDE scope). */
+DEFINE_GUID(HELPER_IID_IAudioSessionManager2,
+    0x77aa99a0, 0x1bd6, 0x484f, 0x8b, 0xc7, 0x2c, 0x65, 0x4c, 0x9a, 0x9b, 0x6f);
+DEFINE_GUID(HELPER_IID_IAudioSessionControl2,
+    0xbfb7ff88, 0x7239, 0x4fc9, 0x8f, 0xa2, 0x07, 0xc9, 0x50, 0xbe, 0x9c, 0x6d);
 
 #define DEFAULT_SAMPLE_RATE 24000
 #define CAPTURE_CHANNELS 2
@@ -694,6 +703,95 @@ static BOOL WINAPI console_ctrl_handler(DWORD ctrlType)
     return TRUE;
 }
 
+static int run_list_sessions(void)
+{
+    IMMDeviceEnumerator *enumerator = NULL;
+    IMMDevice *device = NULL;
+    IAudioSessionManager2 *manager = NULL;
+    IAudioSessionEnumerator *sessions = NULL;
+    int count = 0;
+    int i;
+    int printed = 0;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&HELPER_CLSID_MMDeviceEnumerator, NULL, CLSCTX_ALL,
+                          &HELPER_IID_IMMDeviceEnumerator, (void **)&enumerator);
+    if (FAILED(hr)) {
+        printf("{\"ok\":false,\"error\":\"device enumerator (hr=0x%08lx)\"}\n",
+               (unsigned long)hr);
+        fflush(stdout);
+        return 0;
+    }
+    hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eConsole, &device);
+    if (SUCCEEDED(hr)) {
+        hr = IMMDevice_Activate(device, &HELPER_IID_IAudioSessionManager2, CLSCTX_ALL,
+                                NULL, (void **)&manager);
+    }
+    if (SUCCEEDED(hr)) {
+        hr = IAudioSessionManager2_GetSessionEnumerator(manager, &sessions);
+    }
+    if (FAILED(hr)) {
+        printf("{\"ok\":false,\"error\":\"session enumeration (hr=0x%08lx)\"}\n",
+               (unsigned long)hr);
+        fflush(stdout);
+        if (sessions) IAudioSessionEnumerator_Release(sessions);
+        if (manager) IAudioSessionManager2_Release(manager);
+        if (device) IMMDevice_Release(device);
+        IMMDeviceEnumerator_Release(enumerator);
+        return 0;
+    }
+
+    IAudioSessionEnumerator_GetCount(sessions, &count);
+    printf("{\"ok\":true,\"sessions\":[");
+    for (i = 0; i < count; i++) {
+        IAudioSessionControl *control = NULL;
+        IAudioSessionControl2 *control2 = NULL;
+        AudioSessionState state = AudioSessionStateInactive;
+        DWORD pid = 0;
+        WCHAR imagePath[MAX_PATH];
+        const WCHAR *baseName;
+        DWORD imageLen = MAX_PATH;
+        HANDLE proc;
+
+        if (FAILED(IAudioSessionEnumerator_GetSession(sessions, i, &control))) {
+            continue;
+        }
+        IAudioSessionControl_GetState(control, &state);
+        if (SUCCEEDED(IAudioSessionControl_QueryInterface(
+                control, &HELPER_IID_IAudioSessionControl2, (void **)&control2))) {
+            IAudioSessionControl2_GetProcessId(control2, &pid);
+        }
+
+        imagePath[0] = L'\0';
+        proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (proc) {
+            QueryFullProcessImageNameW(proc, 0, imagePath, &imageLen);
+            CloseHandle(proc);
+        }
+        baseName = wcsrchr(imagePath, L'\\');
+        baseName = baseName ? baseName + 1 : imagePath;
+
+        printf("%s{\"pid\":%lu,\"name\":\"%S\",\"state\":\"%s\"}",
+               printed ? "," : "",
+               (unsigned long)pid,
+               baseName[0] ? baseName : L"unknown",
+               state == AudioSessionStateActive ? "active"
+                   : state == AudioSessionStateExpired ? "expired" : "inactive");
+        printed = 1;
+
+        if (control2) IAudioSessionControl2_Release(control2);
+        IAudioSessionControl_Release(control);
+    }
+    printf("]}\n");
+    fflush(stdout);
+
+    IAudioSessionEnumerator_Release(sessions);
+    IAudioSessionManager2_Release(manager);
+    IMMDevice_Release(device);
+    IMMDeviceEnumerator_Release(enumerator);
+    return 0;
+}
+
 int main(int argc, char *argv[])
 {
     const char *command = argc > 1 ? argv[1] : NULL;
@@ -704,8 +802,9 @@ int main(int argc, char *argv[])
     int exitCode;
     int i;
 
-    if (!command || (strcmp(command, "probe") != 0 && strcmp(command, "start") != 0)) {
-        fprintf(stderr, "Usage: windows-system-audio-helper <probe|start> "
+    if (!command || (strcmp(command, "probe") != 0 && strcmp(command, "start") != 0 &&
+                     strcmp(command, "list-sessions") != 0)) {
+        fprintf(stderr, "Usage: windows-system-audio-helper <probe|start|list-sessions> "
                         "[--exclude-pid N | --include-pid N] [--sample-rate N]\n");
         return 1;
     }
@@ -739,6 +838,8 @@ int main(int argc, char *argv[])
 
     if (strcmp(command, "probe") == 0) {
         exitCode = run_probe();
+    } else if (strcmp(command, "list-sessions") == 0) {
+        exitCode = run_list_sessions();
     } else {
         _setmode(_fileno(stdout), _O_BINARY);
         SetConsoleCtrlHandler(console_ctrl_handler, TRUE);

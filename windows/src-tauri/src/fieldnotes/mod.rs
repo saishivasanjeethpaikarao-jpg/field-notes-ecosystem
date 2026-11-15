@@ -26,8 +26,16 @@ use fn_client::{Ledger, MeetingSession, Sleeper, UploadOutcome, CHUNK_SECONDS};
 use std::sync::{mpsc, Mutex};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+// The helper captures s16 stereo (CAPTURE_CHANNELS=2 in the C source) at the
+// rate we request; we ask for 16 kHz and downmix to mono here: 600s mono s16
+// = 19.2 MB, under both Worker caps, and Whisper's preferred input. Stereo
+// 600s would be 38.4 MB and violate the 25 MB body cap - never chunk stereo.
 const SAMPLE_RATE: u32 = 16_000;
-const CHUNK_BYTES: usize = CHUNK_SECONDS as usize * SAMPLE_RATE as usize * 2; // s16 mono
+const HELPER_CHANNELS: usize = 2;
+const SECONDS_PER_READ: usize = 1;
+const MONO_CHUNK_BYTES: usize = CHUNK_SECONDS as usize * SAMPLE_RATE as usize * 2;
+const STEREO_BLOCK_BYTES: usize =
+    SECONDS_PER_READ * SAMPLE_RATE as usize * HELPER_CHANNELS * 2;
 
 struct ThreadSleeper;
 impl Sleeper for ThreadSleeper {
@@ -92,6 +100,16 @@ fn snapshot(ledger: &Ledger) -> LedgerSnapshot {
     }
 }
 
+/// Downmix s16 stereo to s16 mono (average L/R). dst must be half src len.
+fn downmix_stereo_s16(src: &[u8], dst: &mut [u8]) {
+    for (frame, out) in src.chunks_exact(4).zip(dst.chunks_exact_mut(2)) {
+        let l = i16::from_le_bytes([frame[0], frame[1]]) as i32;
+        let r = i16::from_le_bytes([frame[2], frame[3]]) as i32;
+        let m = ((l + r) / 2) as i16;
+        out.copy_from_slice(&m.to_le_bytes());
+    }
+}
+
 /// Wrap raw s16 mono PCM in a RIFF/WAV header (Worker prefers WAV).
 fn wav_bytes(pcm: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(44 + pcm.len());
@@ -115,6 +133,14 @@ fn wav_bytes(pcm: &[u8]) -> Vec<u8> {
 #[tauri::command]
 pub fn fn_probe() -> Result<helper::ProbeResult, String> {
     helper::probe()
+}
+
+/// Apps the user can pick for audio capture (process picker data).
+/// The picker UI must pass the chosen pid to BOTH fn_grant_audio_consent
+/// and fn_start_capture; consent never covers a different app.
+#[tauri::command]
+pub fn fn_list_audio_apps() -> Result<Vec<helper::AudioSessionInfo>, String> {
+    helper::list_sessions()
 }
 
 /// Record the user's explicit per-meeting audio consent. The UI calls this
@@ -242,8 +268,9 @@ fn run_capture(
     };
 
     let mut idx: u32 = 0;
-    let mut buf = vec![0u8; CHUNK_BYTES];
-    let mut filled = 0usize;
+    let mut mono = vec![0u8; MONO_CHUNK_BYTES];
+    let mut mono_filled = 0usize;
+    let mut stereo_block = vec![0u8; STEREO_BLOCK_BYTES];
     let end: End;
 
     loop {
@@ -251,8 +278,8 @@ fn run_capture(
             end = End::UserStop;
             break;
         }
-        match helper.read_pcm(&mut buf[filled..]) {
-            Ok(true) => filled = CHUNK_BYTES,
+        match helper.read_pcm(&mut stereo_block) {
+            Ok(true) => downmix_stereo_s16(&stereo_block, &mut mono[mono_filled..mono_filled + STEREO_BLOCK_BYTES / 2]),
             Ok(false) => {
                 end = End::HelperEnded;
                 break;
@@ -262,10 +289,11 @@ fn run_capture(
                 break;
             }
         }
-        if filled == CHUNK_BYTES {
+        mono_filled += STEREO_BLOCK_BYTES / 2;
+        if mono_filled == MONO_CHUNK_BYTES {
             let start_s = idx * CHUNK_SECONDS;
             let end_s = start_s + CHUNK_SECONDS;
-            let outcome = session.capture_chunk(idx, wav_bytes(&buf), start_s, end_s);
+            let outcome = session.capture_chunk(idx, wav_bytes(&mono), start_s, end_s);
             report_outcome(&app, idx, &outcome);
             match outcome {
                 UploadOutcome::Acked => bump(&app, true),
@@ -282,7 +310,7 @@ fn run_capture(
                 }
             }
             idx += 1;
-            filled = 0;
+            mono_filled = 0;
         }
     }
 
@@ -291,11 +319,15 @@ fn run_capture(
     match end {
         End::UserStop | End::HelperEnded => {
             // Flush the partial chunk so a clean stop has full coverage.
-            if filled > 0 {
+            if mono_filled > 0 {
                 let start_s = idx * CHUNK_SECONDS;
-                let end_s = start_s + (filled / 2) as u32 / SAMPLE_RATE;
-                let outcome =
-                    session.capture_chunk(idx, wav_bytes(&buf[..filled]), start_s, end_s);
+                let end_s = start_s + (mono_filled / 2) as u32 / SAMPLE_RATE;
+                let outcome = session.capture_chunk(
+                    idx,
+                    wav_bytes(&mono[..mono_filled]),
+                    start_s,
+                    end_s,
+                );
                 report_outcome(&app, idx, &outcome);
                 bump(&app, matches!(outcome, UploadOutcome::Acked));
             }
@@ -303,9 +335,9 @@ fn run_capture(
         End::DailyLimit => {
             // In-memory partial is discarded with the allowance spent; the
             // uncaptured tail is marked capture-stopped-limit, never uploaded.
-            if filled > 0 {
+            if mono_filled > 0 {
                 let start_s = idx * CHUNK_SECONDS;
-                let end_s = start_s + (filled / 2) as u32 / SAMPLE_RATE;
+                let end_s = start_s + (mono_filled / 2) as u32 / SAMPLE_RATE;
                 session.mark_stopped(start_s, end_s, fn_client::ChunkState::CaptureStoppedLimit);
             }
         }

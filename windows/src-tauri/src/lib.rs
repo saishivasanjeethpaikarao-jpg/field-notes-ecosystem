@@ -622,6 +622,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             fieldnotes::fn_probe,
+            fieldnotes::fn_list_audio_apps,
             fieldnotes::fn_grant_audio_consent,
             fieldnotes::fn_revoke_audio_consent,
             fieldnotes::fn_slide_vision_status,

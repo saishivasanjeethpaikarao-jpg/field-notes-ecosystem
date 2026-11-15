@@ -57,6 +57,41 @@ pub fn sidecar_path() -> Option<std::path::PathBuf> {
     dev.exists().then_some(dev)
 }
 
+/// One process holding an audio session on the default render endpoint.
+#[derive(serde::Deserialize, serde::Serialize, Clone, Debug)]
+pub struct AudioSessionInfo {
+    pub pid: u32,
+    pub name: String,
+    /// "active" | "inactive" | "expired"
+    pub state: String,
+}
+
+#[derive(serde::Deserialize)]
+struct SessionListWire {
+    ok: bool,
+    #[serde(default)]
+    sessions: Vec<AudioSessionInfo>,
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// Processes currently holding audio sessions (the process picker's data).
+/// pid 0 / synthetic system sessions are filtered out; inactive sessions are
+/// kept so the UI can show recently-playing apps, marked as inactive.
+pub fn list_sessions() -> Result<Vec<AudioSessionInfo>, String> {
+    let path = sidecar_path().ok_or("fn-audio-helper sidecar not found")?;
+    let out = Command::new(path)
+        .arg("list-sessions")
+        .output()
+        .map_err(|e| format!("list-sessions spawn failed: {e}"))?;
+    let wire: SessionListWire = serde_json::from_slice(&out.stdout)
+        .map_err(|e| format!("list-sessions returned unparseable output: {e}"))?;
+    if !wire.ok {
+        return Err(wire.error.unwrap_or_else(|| "list-sessions failed".into()));
+    }
+    Ok(wire.sessions.into_iter().filter(|s| s.pid != 0).collect())
+}
+
 pub fn probe() -> Result<ProbeResult, String> {
     let path = sidecar_path().ok_or("fn-audio-helper sidecar not found")?;
     let out = Command::new(path)

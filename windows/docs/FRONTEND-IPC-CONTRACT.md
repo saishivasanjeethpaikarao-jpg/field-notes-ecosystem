@@ -9,6 +9,7 @@ out/index.html; this contract is what it builds against.
 | Command | Args | Returns | Notes |
 |---|---|---|---|
 | fn_probe | - | ProbeResult { ok, supportsSystemAudio, supportsNativeCapture, error? } | Run at meeting-start screen entry; gates the audio toggle. OS floor: documented build 20348, empirical Win10 2004+; the helper probe is the truth. |
+| fn_list_audio_apps | - | AudioSessionInfo[] { pid, name, state } | Process picker data: processes holding sessions on the default render endpoint. Show "active" first; the chosen pid feeds fn_grant_audio_consent AND fn_start_capture - consent never covers a different app. |
 | fn_grant_audio_consent | meetingId, appName, pid | () | Only from the audio toggle turning ON. Records the exact scope (this app, this meeting). |
 | fn_revoke_audio_consent | meetingId, appName, pid | () | Toggle OFF. |
 | fn_start_capture | meetingId, appName, pid, language | () | Refuses: no matching consent grant, no linked device, or session already running. |
@@ -32,7 +33,7 @@ out/index.html; this contract is what it builds against.
 
 ## Not in this contract yet (visible gaps, do not fake)
 
-- Process picker: the frontend needs the list of apps producing audio to let the user pick one. Enumeration is not built; v1 passes an explicit pid. A helper-side list-sessions addition is the planned route.
+- Process picker backend exists (helper list-sessions + fn_list_audio_apps, compiler-checked only, never run); the picker UI itself is frontend work. Audio format note: the helper emits s16 stereo at the requested rate; the shell requests 16 kHz and downmixes to mono before chunking (600s mono s16 = 19.2 MB, under the Worker caps; stereo 600s would violate the 25 MB body cap).
 - Device link / Google sign-in: blocked on the Desktop OAuth client decision (pending with parent). Until then fn_start_capture returns "device not linked".
 - Selected-window screen capture (Windows.Graphics.Capture): consent scope exists in fn-client; no command yet.
 - Mic (father's own voice): not captured in v1; loopback carries meeting playback only.
