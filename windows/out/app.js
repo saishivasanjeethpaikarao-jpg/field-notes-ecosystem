@@ -308,6 +308,16 @@
   $('toggle-window').addEventListener('click', flipWindow);
   $('toggle-ocr').addEventListener('click', flipOcr);
 
+  // Keyboard: every switch toggles with Enter or Space, like a native control.
+  for (const id of ['toggle-audio', 'toggle-mic', 'toggle-window', 'toggle-ocr']) {
+    $(id).addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        $(id).click();
+      }
+    });
+  }
+
   function currentMeetingId() {
     if (!state.meetingId) {
       const name = ($('meeting-name').value || 'Meeting').trim() || 'Meeting';
