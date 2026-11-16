@@ -84,7 +84,19 @@ class _NotesPageState extends State<NotesPage> {
     if (n.placeLabel.isNotEmpty) return n.placeLabel;
     if (n.location?.resolvedPlace.isNotEmpty == true)
       return n.location!.resolvedPlace;
+    if (n.transcript.isNotEmpty) {
+      final firstLine = n.transcript.trim().split('\n').first.trim();
+      if (firstLine.length <= 42) return firstLine;
+      return '${firstLine.substring(0, 42).trimRight()}…';
+    }
     return '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}';
+  }
+
+  /// The type-and-time line under the title. Omitted when it would only
+  /// repeat the title (a note with no transcript, title or place yet).
+  String? _subtitleFor(Note n, String title) {
+    final s = '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}';
+    return s == title ? null : s;
   }
 
   /// The honest state of a note, driving the status chip. A waiting note
@@ -187,23 +199,31 @@ class _NotesPageState extends State<NotesPage> {
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _titleFor(n),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: FnText.title,
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '${n.type} - ${DateFormat('h:mm a').format(n.createdAt)}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: FnText.caption,
-                      ),
-                    ],
+                  child: Builder(
+                    builder: (context) {
+                      final title = _titleFor(n);
+                      final subtitle = _subtitleFor(n, title);
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: FnText.title,
+                          ),
+                          if (subtitle != null) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              subtitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: FnText.caption,
+                            ),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                 ),
                 Container(

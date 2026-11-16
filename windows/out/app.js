@@ -34,9 +34,80 @@
     elapsedTimer: null,
   };
 
+  const VIEWS = ['setup', 'past', 'live', 'done', 'about'];
+
+  function showView(name) {
+    for (const v of VIEWS) hide('view-' + v);
+    show('view-' + name);
+    for (const nav of ['new', 'past', 'about']) {
+      $('nav-' + nav).classList.remove('nav-active');
+    }
+    if (name === 'setup') $('nav-new').classList.add('nav-active');
+    if (name === 'done' && !viewingFromPast) $('nav-new').classList.add('nav-active');
+    if (name === 'past' || (name === 'done' && viewingFromPast)) $('nav-past').classList.add('nav-active');
+    if (name === 'about') $('nav-about').classList.add('nav-active');
+  }
+
   function switchScreen(name) {
-    for (const s of ['link', 'setup', 'live', 'done']) hide('screen-' + s);
-    show('screen-' + name);
+    if (name === 'link') {
+      show('screen-link');
+      hide('screen-shell');
+      return;
+    }
+    hide('screen-link');
+    show('screen-shell');
+    showView(name);
+  }
+
+  /* Sidebar navigation. During a live capture the nav is locked so the
+     recording view cannot be left by accident. */
+  let viewingFromPast = false;
+
+  $('nav-new').addEventListener('click', () => {
+    if (state.capturing) return;
+    viewingFromPast = false;
+    showView('setup');
+  });
+  $('nav-past').addEventListener('click', async () => {
+    if (state.capturing) return;
+    await loadPastMeetings();
+    showView('past');
+  });
+  $('nav-about').addEventListener('click', async () => {
+    if (state.capturing) return;
+    await fillAbout();
+    showView('about');
+  });
+
+  async function fillAbout() {
+    // Link state, straight from the service check.
+    try {
+      const st = await invoke('fn_link_status');
+      $('about-link-chip').textContent = st.linked ? 'Linked' : 'Not linked';
+      $('about-link-chip').classList.toggle('linked-chip-off', !st.linked);
+      $('about-link-desc').textContent = st.linked
+        ? 'This laptop is approved by the family service.'
+        : 'This laptop is not linked right now (' + (st.state || 'unknown') + ').';
+    } catch (e) {
+      $('about-link-chip').textContent = 'Unknown';
+      $('about-link-desc').textContent = 'Could not check the link: ' + e;
+    }
+    // App-audio support from the helper probe.
+    try {
+      const probe = state.probe || await invoke('fn_probe');
+      const ok = probe && probe.ok && probe.supportsSystemAudio;
+      $('about-audio-state').textContent = ok ? 'Available' : 'Not available';
+      $('about-audio-state').className = ok ? 'ledger-state-ok' : 'ledger-state-bad';
+    } catch (_) {
+      $('about-audio-state').textContent = 'Unknown';
+      $('about-audio-state').className = 'ledger-state-bad';
+    }
+    // Slide-upload gate reason, as the shell reports it.
+    try {
+      const v = await invoke('fn_slide_vision_status');
+      $('about-vision-reason').textContent = v.reason || '';
+    } catch (_) { /* keep empty */ }
+    $('about-version').textContent = 'Field Notes for Windows 0.5.0';
   }
 
   // Minimal safe renderer for the notes document: escapes everything,
@@ -346,6 +417,7 @@
   let viewingMeetingId = null;
 
   async function enterDone(meetingId) {
+    viewingFromPast = false;
     switchScreen('done');
     viewingMeetingId = meetingId;
     draftReset();
@@ -520,11 +592,17 @@
   async function loadPastMeetings() {
     let meetings = [];
     try { meetings = await invoke('fn_list_meetings'); } catch (_) {}
-    if (!meetings.length) { hide('past-section'); return; }
     show('past-section');
     const list = $('past-list');
     list.innerHTML = '';
-    for (const m of meetings.slice(0, 8)) {
+    if (!meetings.length) {
+      const empty = document.createElement('div');
+      empty.className = 'app-option-empty';
+      empty.textContent = 'No meetings on this laptop yet. Finished meetings appear here.';
+      list.appendChild(empty);
+      return;
+    }
+    for (const m of meetings.slice(0, 20)) {
       const row = document.createElement('div');
       row.className = 'past-row';
       const name = document.createElement('span');
@@ -534,6 +612,7 @@
       date.textContent = m.modified_ms ? new Date(m.modified_ms).toLocaleString() : '';
       row.appendChild(name); row.appendChild(date);
       row.addEventListener('click', async () => {
+        viewingFromPast = true;
         switchScreen('done');
         viewingMeetingId = m.id;
         $('done-title').textContent = 'Meeting notes';
@@ -548,6 +627,7 @@
 
   $('btn-new-meeting').addEventListener('click', () => {
     // Every meeting starts clean: toggles OFF, no remembered consent.
+    viewingFromPast = false;
     state.meetingId = null;
     state.audioOn = false; state.micOn = false;
     state.windowOn = false; state.windowTitle = null;

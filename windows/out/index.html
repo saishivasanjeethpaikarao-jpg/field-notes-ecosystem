@@ -44,159 +44,231 @@
     </div>
   </section>
 
-  <!-- ======================= MEETING SETUP ======================= -->
-  <section id="screen-setup" class="screen hidden">
-    <header class="topbar">
+  <!-- ======================= MAIN SHELL (after linking) ======================= -->
+  <section id="screen-shell" class="screen screen-shell hidden">
+    <aside class="sidebar">
       <div class="brand brand-small">
         <div class="brand-mark brand-mark-small">FN</div>
         <span class="brand-name">Field Notes</span>
       </div>
-      <div id="setup-linked-as" class="linked-chip">Linked</div>
-    </header>
+      <nav class="nav" aria-label="Sections">
+        <button type="button" class="nav-item" id="nav-new">
+          <span class="nav-glyph" aria-hidden="true">+</span>New meeting
+        </button>
+        <button type="button" class="nav-item" id="nav-past">
+          <span class="nav-glyph" aria-hidden="true">&#9776;</span>Past meetings
+        </button>
+        <button type="button" class="nav-item" id="nav-about">
+          <span class="nav-glyph" aria-hidden="true">&#9432;</span>About this laptop
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div id="setup-linked-as" class="linked-chip">Linked</div>
+      </div>
+    </aside>
 
-    <div class="content">
-      <h2 class="screen-title">Start a meeting</h2>
+    <main class="main">
 
-      <label class="field-label" for="meeting-name">Meeting name</label>
-      <input id="meeting-name" class="text-input" type="text" maxlength="60" placeholder="Meeting">
+      <!-- ======================= MEETING SETUP ======================= -->
+      <div class="view hidden" id="view-setup">
+        <div class="content">
+          <h2 class="screen-title">Start a meeting</h2>
 
-      <label class="field-label" for="language">Spoken language</label>
-      <select id="language" class="text-input">
-        <option value="auto" selected>Detect automatically (recommended)</option>
-        <option value="te">Telugu</option>
-        <option value="hi">Hindi</option>
-        <option value="en">English</option>
-      </select>
+          <label class="field-label" for="meeting-name">Meeting name</label>
+          <input id="meeting-name" class="text-input" type="text" maxlength="60" placeholder="Meeting">
 
-      <div class="section">
-        <h3 class="section-title">What Field Notes may capture</h3>
-        <p class="section-note">Everything starts off. You choose, for this meeting only.</p>
+          <label class="field-label" for="language">Spoken language</label>
+          <select id="language" class="text-input">
+            <option value="auto" selected>Detect automatically (recommended)</option>
+            <option value="te">Telugu</option>
+            <option value="hi">Hindi</option>
+            <option value="en">English</option>
+          </select>
 
-        <!-- App audio -->
-        <div class="capture-row" id="row-audio">
-          <div class="capture-row-main">
-            <div class="capture-row-title">App audio</div>
-            <div class="capture-row-desc" id="audio-desc">Choose the app the meeting is in.</div>
-            <div class="capture-row-risk hidden" id="audio-risk">
-              Everything the selected app plays is captured. If it is a browser, that means
-              every tab with sound - close or mute tabs that should stay out of the notes.
-              Other apps on this laptop are not captured.
+          <div class="section">
+            <h3 class="section-title">What Field Notes may capture</h3>
+            <p class="section-note">Everything starts off. You choose, for this meeting only.</p>
+
+            <!-- App audio -->
+            <div class="capture-row" id="row-audio">
+              <div class="capture-row-main">
+                <div class="capture-row-title">App audio</div>
+                <div class="capture-row-desc" id="audio-desc">Choose the app the meeting is in.</div>
+                <div class="capture-row-risk hidden" id="audio-risk">
+                  Everything the selected app plays is captured. If it is a browser, that means
+                  every tab with sound - close or mute tabs that should stay out of the notes.
+                  Other apps on this laptop are not captured.
+                </div>
+              </div>
+              <div class="toggle" id="toggle-audio" role="switch" aria-checked="false" tabindex="0">
+                <div class="toggle-knob"></div>
+              </div>
+            </div>
+            <div id="app-picker" class="app-picker hidden">
+              <div class="app-picker-list" id="app-picker-list"></div>
+              <button class="btn btn-ghost" id="btn-refresh-apps">Refresh list</button>
+            </div>
+
+            <!-- Microphone -->
+            <div class="capture-row" id="row-mic">
+              <div class="capture-row-main">
+                <div class="capture-row-title">Your microphone</div>
+                <div class="capture-row-desc">Needed so your own voice is in the notes. Windows will ask
+                for microphone permission the first time.</div>
+              </div>
+              <div class="toggle" id="toggle-mic" role="switch" aria-checked="false" tabindex="0">
+                <div class="toggle-knob"></div>
+              </div>
+            </div>
+
+            <!-- Window slide timestamps -->
+            <div class="capture-row" id="row-window">
+              <div class="capture-row-main">
+                <div class="capture-row-title">Slide timestamps</div>
+                <div class="capture-row-desc" id="window-desc">Pick a window (Windows shows its own picker
+                and a capture border). Only the times slides changed are noted - no picture is kept.</div>
+              </div>
+              <div class="toggle" id="toggle-window" role="switch" aria-checked="false" tabindex="0">
+                <div class="toggle-knob"></div>
+              </div>
+            </div>
+
+            <!-- On-device slide text -->
+            <div class="capture-row" id="row-ocr">
+              <div class="capture-row-main">
+                <div class="capture-row-title">Slide text notes</div>
+                <div class="capture-row-desc" id="ocr-desc">Reads the text on each new slide, on this laptop
+                only (Windows' built-in reader). Nothing is uploaded, no picture is kept, and slide
+                text is not sent for AI notes drafts. Needs Slide timestamps on.</div>
+              </div>
+              <div class="toggle" id="toggle-ocr" role="switch" aria-checked="false" tabindex="0">
+                <div class="toggle-knob"></div>
+              </div>
+            </div>
+
+            <!-- Slide vision: always disabled in this build -->
+            <div class="capture-row capture-row-disabled" id="row-vision">
+              <div class="capture-row-main">
+                <div class="capture-row-title">Slide content upload</div>
+                <div class="capture-row-desc" id="vision-reason">Not available.</div>
+              </div>
+              <div class="toggle toggle-disabled" role="switch" aria-checked="false" aria-disabled="true">
+                <div class="toggle-knob"></div>
+              </div>
             </div>
           </div>
-          <div class="toggle" id="toggle-audio" role="switch" aria-checked="false" tabindex="0">
-            <div class="toggle-knob"></div>
-          </div>
-        </div>
-        <div id="app-picker" class="app-picker hidden">
-          <div class="app-picker-list" id="app-picker-list"></div>
-          <button class="btn btn-ghost" id="btn-refresh-apps">Refresh list</button>
-        </div>
 
-        <!-- Microphone -->
-        <div class="capture-row" id="row-mic">
-          <div class="capture-row-main">
-            <div class="capture-row-title">Your microphone</div>
-            <div class="capture-row-desc">Needed so your own voice is in the notes. Windows will ask
-            for microphone permission the first time.</div>
-          </div>
-          <div class="toggle" id="toggle-mic" role="switch" aria-checked="false" tabindex="0">
-            <div class="toggle-knob"></div>
-          </div>
+          <p class="fine-print" id="setup-error"></p>
+          <button id="btn-start" class="btn btn-primary btn-large">Start meeting</button>
+          <p class="fine-print">No recording is saved on this laptop. Audio goes only to the family
+          transcription service.</p>
         </div>
+      </div>
 
-        <!-- Window slide timestamps -->
-        <div class="capture-row" id="row-window">
-          <div class="capture-row-main">
-            <div class="capture-row-title">Slide timestamps</div>
-            <div class="capture-row-desc" id="window-desc">Pick a window (Windows shows its own picker
-            and a capture border). Only the times slides changed are noted - no picture is kept.</div>
-          </div>
-          <div class="toggle" id="toggle-window" role="switch" aria-checked="false" tabindex="0">
-            <div class="toggle-knob"></div>
-          </div>
-        </div>
-
-        <!-- On-device slide text -->
-        <div class="capture-row" id="row-ocr">
-          <div class="capture-row-main">
-            <div class="capture-row-title">Slide text notes</div>
-            <div class="capture-row-desc" id="ocr-desc">Reads the text on each new slide, on this laptop
-            only (Windows' built-in reader). Nothing is uploaded, no picture is kept, and slide
-            text is not sent for AI notes drafts. Needs Slide timestamps on.</div>
-          </div>
-          <div class="toggle" id="toggle-ocr" role="switch" aria-checked="false" tabindex="0">
-            <div class="toggle-knob"></div>
-          </div>
-        </div>
-
-        <!-- Slide vision: always disabled in this build -->
-        <div class="capture-row capture-row-disabled" id="row-vision">
-          <div class="capture-row-main">
-            <div class="capture-row-title">Slide content upload</div>
-            <div class="capture-row-desc" id="vision-reason">Not available.</div>
-          </div>
-          <div class="toggle toggle-disabled" role="switch" aria-checked="false" aria-disabled="true">
-            <div class="toggle-knob"></div>
+      <!-- ======================= PAST MEETINGS ======================= -->
+      <div class="view hidden" id="view-past">
+        <div class="content">
+          <h2 class="screen-title">Past meetings</h2>
+          <p class="section-note">Notes stay on this laptop. Opening a meeting shows its saved notes.</p>
+          <div class="section" id="past-section">
+            <div id="past-list"></div>
           </div>
         </div>
       </div>
 
-      <p class="fine-print" id="setup-error"></p>
-      <button id="btn-start" class="btn btn-primary btn-large">Start meeting</button>
-      <p class="fine-print">No recording is saved on this laptop. Audio goes only to the family
-      transcription service.</p>
+      <!-- ======================= DURING CAPTURE ======================= -->
+      <div class="view hidden" id="view-live">
+        <div class="content content-center">
+          <div class="live-header">
+            <div class="record-dot"></div>
+            <h2 class="screen-title" id="live-title">Meeting in progress</h2>
+          </div>
 
-      <div class="section hidden" id="past-section">
-        <h3 class="section-title">Past meetings</h3>
-        <div id="past-list"></div>
-      </div>
-    </div>
-  </section>
+          <div class="live-scope" id="live-scope"></div>
 
-  <!-- ======================= DURING CAPTURE ======================= -->
-  <section id="screen-live" class="screen hidden">
-    <div class="content">
-      <div class="live-header">
-        <div class="record-dot"></div>
-        <h2 class="screen-title" id="live-title">Meeting in progress</h2>
-      </div>
+          <div class="live-stats">
+            <div class="stat"><div class="stat-value stat-elapsed" id="stat-elapsed">0:00</div><div class="stat-label">Elapsed</div></div>
+            <div class="stat"><div class="stat-value" id="stat-acked">0</div><div class="stat-label">Parts noted</div></div>
+            <div class="stat"><div class="stat-value" id="stat-slides">0</div><div class="stat-label">Slide changes</div></div>
+          </div>
 
-      <div class="live-scope" id="live-scope"></div>
+          <p class="body-text" id="live-notice"></p>
 
-      <div class="live-stats">
-        <div class="stat"><div class="stat-value" id="stat-elapsed">0:00</div><div class="stat-label">Elapsed</div></div>
-        <div class="stat"><div class="stat-value" id="stat-acked">0</div><div class="stat-label">Parts noted</div></div>
-        <div class="stat"><div class="stat-value" id="stat-slides">0</div><div class="stat-label">Slide changes</div></div>
+          <button id="btn-stop" class="btn btn-danger btn-large">Stop and finish notes</button>
+        </div>
       </div>
 
-      <p class="body-text" id="live-notice"></p>
+      <!-- ======================= SUMMARY ======================= -->
+      <div class="view hidden" id="view-done">
+        <div class="content">
+          <h2 class="screen-title" id="done-title">Meeting finished</h2>
+          <p class="body-text" id="done-summary"></p>
+          <div id="done-notes" class="notes-view"></div>
 
-      <button id="btn-stop" class="btn btn-danger btn-large">Stop and finish notes</button>
-    </div>
-  </section>
+          <div class="draft-box" id="draft-box">
+            <button id="btn-draft" class="btn btn-secondary btn-large">Draft notes with AI</button>
+            <p class="fine-print">Sends this meeting's spoken transcript text (never audio, never slide
+            text) to the family service for a draft. You review every line, with its source quote,
+            before anything is saved. Drafts stop when the free daily notes allowance is spent.</p>
+            <div id="draft-status" class="body-text"></div>
+            <div id="draft-review" class="draft-review hidden"></div>
+            <button id="btn-apply-draft" class="btn btn-primary hidden">Add reviewed draft to notes</button>
+          </div>
 
-  <!-- ======================= SUMMARY ======================= -->
-  <section id="screen-done" class="screen hidden">
-    <div class="content">
-      <h2 class="screen-title" id="done-title">Meeting finished</h2>
-      <p class="body-text" id="done-summary"></p>
-      <div id="done-notes" class="notes-view"></div>
-
-      <div class="draft-box" id="draft-box">
-        <button id="btn-draft" class="btn btn-secondary btn-large">Draft notes with AI</button>
-        <p class="fine-print">Sends this meeting's spoken transcript text (never audio, never slide
-        text) to the family service for a draft. You review every line, with its source quote,
-        before anything is saved. Drafts stop when the free daily notes allowance is spent.</p>
-        <div id="draft-status" class="body-text"></div>
-        <div id="draft-review" class="draft-review hidden"></div>
-        <button id="btn-apply-draft" class="btn btn-primary hidden">Add reviewed draft to notes</button>
+          <p class="fine-print">No recording is saved on this laptop.</p>
+          <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
+          <p class="fine-print" id="export-result"></p>
+          <button id="btn-new-meeting" class="btn btn-primary btn-large">New meeting</button>
+        </div>
       </div>
 
-      <p class="fine-print">No recording is saved on this laptop.</p>
-      <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
-      <p class="fine-print" id="export-result"></p>
-      <button id="btn-new-meeting" class="btn btn-primary btn-large">New meeting</button>
-    </div>
+      <!-- ======================= ABOUT THIS LAPTOP ======================= -->
+      <div class="view hidden" id="view-about">
+        <div class="content">
+          <h2 class="screen-title">About this laptop</h2>
+
+          <div class="section">
+            <h3 class="section-title">Link to the family service</h3>
+            <div class="about-row">
+              <div class="about-row-main">
+                <div class="capture-row-title">Status</div>
+                <div class="capture-row-desc" id="about-link-desc">Checking…</div>
+              </div>
+              <span class="linked-chip" id="about-link-chip">Linked</span>
+            </div>
+            <p class="fine-print">Linked with a Google account the owner recognizes. Field Notes never
+            sees or stores the email address; sign-in only proves identity to the family service.</p>
+          </div>
+
+          <div class="section">
+            <h3 class="section-title">What this laptop can capture</h3>
+            <div class="ledger">
+              <div class="ledger-row"><span>App audio (one app you choose)</span><span id="about-audio-state" class="ledger-state-ok">Checking…</span></div>
+              <div class="ledger-row"><span>Your microphone (asks Windows first)</span><span class="ledger-state-ok">Available</span></div>
+              <div class="ledger-row"><span>Slide timestamps from a picked window</span><span class="ledger-state-ok">Available</span></div>
+              <div class="ledger-row"><span>Slide text, read on this laptop</span><span class="ledger-state-ok">Available</span></div>
+              <div class="ledger-row"><span>Slide content upload</span><span class="ledger-state-bad" id="about-vision-state">Off</span></div>
+            </div>
+            <p class="fine-print" id="about-vision-reason"></p>
+          </div>
+
+          <div class="section">
+            <h3 class="section-title">Your data</h3>
+            <p class="body-text">Notes are kept on this laptop. No audio or recording is ever saved here;
+            spoken audio goes only to the family transcription service while a meeting runs. "Save a copy
+            to Documents" writes a notes file you can share yourself.</p>
+            <p class="body-text">Every meeting starts with all capture off. Nothing is remembered from the
+            last meeting.</p>
+          </div>
+
+          <div class="section">
+            <h3 class="section-title">Version</h3>
+            <p class="body-text" id="about-version">Field Notes for Windows</p>
+          </div>
+        </div>
+      </div>
+
+    </main>
   </section>
 
 </div>

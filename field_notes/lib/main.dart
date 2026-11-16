@@ -28,6 +28,7 @@ import 'notifications.dart';
 import 'permission_setup.dart';
 import 'recording_service.dart';
 import 'pages/notes_page.dart';
+import 'fn_theme.dart';
 import 'pages/record_page.dart';
 import 'pages/settings_page.dart';
 
@@ -179,19 +180,48 @@ class RecordingSession {
 /// build the exact same theme instead of a copy that silently drifts.
 ThemeData buildFieldNotesTheme({String? fontFamily}) {
   const brand = Color(0xFF1B5E20); // deep field green
+  final scheme = ColorScheme.fromSeed(seedColor: brand);
   return ThemeData(
-    colorScheme: ColorScheme.fromSeed(seedColor: brand),
+    colorScheme: scheme,
     useMaterial3: true,
     fontFamily: fontFamily,
     fontFamilyFallback: const ['NotoSansTelugu', 'NotoSansDevanagari'],
+    scaffoldBackgroundColor: FnColors.background,
     appBarTheme: AppBarTheme(
       centerTitle: false,
+      backgroundColor: FnColors.background,
+      surfaceTintColor: Colors.transparent,
       titleTextStyle: TextStyle(
         color: brand,
         fontSize: 24,
         fontWeight: FontWeight.w600,
         fontFamily: fontFamily,
       ),
+    ),
+    cardTheme: CardThemeData(
+      color: FnColors.card,
+      elevation: 0,
+      shape: FnShape.card,
+      clipBehavior: Clip.antiAlias,
+    ),
+    snackBarTheme: const SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.all(Radius.circular(12)),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: FnColors.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+    ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: FnColors.card,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: FnColors.primary,
     ),
   );
 }
