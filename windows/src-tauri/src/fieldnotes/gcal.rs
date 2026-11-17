@@ -555,7 +555,6 @@ mod gcal_tests {
     }
 
     #[test]
-    fn event_body_uses_reviewed_values_and_real_duration() {    #[test]
     fn event_body_uses_reviewed_values_and_real_duration() {
         let body = event_body("Weekly Review", (2026, 11, 16, 18, 30, 0), 42);
         assert_eq!(body["summary"], "Weekly Review");
