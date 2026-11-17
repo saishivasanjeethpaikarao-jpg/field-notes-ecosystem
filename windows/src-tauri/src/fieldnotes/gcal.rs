@@ -61,13 +61,13 @@ const KEY_EMAIL: &str = "gcal-email";
 /// name-only matching could select an unrelated existing calendar.
 const KEY_CAL_ID: &str = "gcal-calendar-id";
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct GcalStatus {
     pub connected: bool,
     pub email: Option<String>,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct GcalAddResult {
     pub event_link: String,
     pub calendar: String,
