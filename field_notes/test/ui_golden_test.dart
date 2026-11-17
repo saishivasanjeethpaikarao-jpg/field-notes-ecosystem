@@ -14,6 +14,15 @@ import 'audio_playback_test.dart' show makeWavBytes;
 
 /// The record page renders today's date; pin the clock so goldens are
 /// deterministic (fixed to the day the masters were approved).
+/// Golden master names are variant-specific: the shipping build sets
+/// DRAGONFLY_RECORDING_UPLOADS=true, which changes the Dragonfly provider
+/// row copy (settings_page.dart). Screens showing that row need separate
+/// masters per variant; screens that render identically in both keep a
+/// single master. Never rebless one variant with the other's pixels.
+String variantGolden(String base) => dragonflyUploadsEnabled
+    ? base.replaceAll('.png', '_uploads.png')
+    : base;
+
 void testGolden(String name, Future<void> Function(WidgetTester) body) =>
     testWidgets(
       name,
@@ -168,7 +177,7 @@ void main() {
       expect(paths, isEmpty);
       await expectLater(
         find.byType(MaterialApp),
-        matchesGoldenFile('gemini_consent.png'),
+        matchesGoldenFile(variantGolden('gemini_consent.png')),
       );
       await tester.tap(find.text('Not now'));
       await tester.pumpAndSettle();
@@ -387,7 +396,7 @@ void main() {
     );
     await expectLater(
       find.byType(MaterialApp),
-      matchesGoldenFile('settings_sheet.png'),
+      matchesGoldenFile(variantGolden('settings_sheet.png')),
     );
   });
 
@@ -425,7 +434,7 @@ void main() {
       );
       await expectLater(
         find.byType(MaterialApp),
-        matchesGoldenFile('settings_sheet_selected.png'),
+        matchesGoldenFile(variantGolden('settings_sheet_selected.png')),
       );
     },
   );

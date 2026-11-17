@@ -51,7 +51,7 @@ jobs:
         working-directory: field_notes
         run: |
           flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/dragonfly_wiring_test.dart
-          flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/ui_golden_test.dart --plain-name "Dragonfly consent accessible preview"
+          flutter test --dart-define=DRAGONFLY_RECORDING_UPLOADS=true test/ui_golden_test.dart --name "Dragonfly consent accessible preview|Gemini requires independent notice|settings page shows provider choice|settings page shows the download control"
 
       - name: Integrated Google setup mocked wiring
         working-directory: field_notes
