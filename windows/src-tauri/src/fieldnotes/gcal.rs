@@ -40,6 +40,11 @@ use super::notes;
 ///   of the calendar THIS install created is stored in Credential Manager.
 /// - calendar.app.created per the auth page: "Make secondary Google
 ///   calendars, and see, create, change, and delete events on them."
+/// Sources (fetched 2026-11-17):
+///   https://developers.google.com/calendar/api/v3/reference/calendars/insert
+///   https://developers.google.com/calendar/api/v3/reference/calendarList/list
+///   https://developers.google.com/calendar/api/v3/reference/events/insert
+///   https://developers.google.com/calendar/api/auth
 const GCAL_SCOPE: &str =
     "openid email https://www.googleapis.com/auth/calendar.app.created";
 const CAL_API: &str = "https://www.googleapis.com/calendar/v3";
