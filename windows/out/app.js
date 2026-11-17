@@ -464,6 +464,7 @@
     try {
       const st = await invoke('fn_gcal_status');
       gcalConnected = !!st.connected;
+      gcalEmail = st.email || null;
       $('gcal-desc').textContent = st.connected
         ? 'Connected as ' + (st.email || 'your Google account')
         : 'Not connected';
@@ -500,14 +501,23 @@
     }
   });
 
+  let gcalEmail = null;
+
   function setCalendarSaveMode(mode) {
     calendarSaveMode = mode;
     const google = mode === 'google';
+    const acct = gcalEmail ? ' (' + gcalEmail + ')' : '';
     $('calendar-mode').firstChild.textContent = google
-      ? 'Save to: your Field Notes Google Calendar '
+      ? 'Save to: your Field Notes Google Calendar' + acct + ' '
       : 'Save to: a calendar file (.ics) ';
     $('calendar-mode-switch').classList.toggle('hidden', google || !gcalConnected);
     $('calendar-mode-switch-ics').classList.toggle('hidden', !google);
+    $('calendar-intro').textContent = google
+      ? 'Adds the event you review below straight to your Field Notes Google Calendar. Only events you confirm here are added; nothing else in your Google account is touched.'
+      : 'Creates a calendar file (.ics) and passes it to your calendar app for confirmation. It is not Google Calendar sync.';
+    $('calendar-dialog-note').textContent = google
+      ? 'It can be the meeting itself or a follow-up. Check or change every field - pressing Create calendar event adds it directly to your Field Notes Google Calendar' + acct + '.'
+      : 'It can be the meeting itself or a follow-up. Check or change every field - the event is only a suggestion until you save it in your calendar app.';
   }
   $('calendar-mode-switch').addEventListener('click', (ev) => { ev.preventDefault(); setCalendarSaveMode('google'); });
   $('calendar-mode-switch-ics').addEventListener('click', (ev) => { ev.preventDefault(); setCalendarSaveMode('ics'); });
@@ -681,6 +691,7 @@
       try {
         const gst = await invoke('fn_gcal_status');
         gcalConnected = !!gst.connected;
+        gcalEmail = gst.email || null;
       } catch (_) { gcalConnected = false; }
       setCalendarSaveMode(gcalConnected ? 'google' : 'ics');
       const pre = await invoke('fn_calendar_prefill', { meetingId: viewingMeetingId });
@@ -722,14 +733,21 @@
       u.slice(11, 13) + u.slice(14, 16) + '00Z';
     try {
       if (calendarSaveMode === 'google') {
-        const res = await invoke('fn_gcal_add_event', {
-          title: $('cal-title').value,
-          startUtc,
-          durationMinutes: duration,
-        });
-        $('calendar-result').textContent = res.event_link
-          ? 'Saved to your Field Notes Google Calendar. You can open the event there: ' + res.event_link
-          : 'Saved to your Field Notes Google Calendar.';
+        $('btn-calendar-create').disabled = true;
+        try {
+          const res = await invoke('fn_gcal_add_event', {
+            title: $('cal-title').value,
+            startUtc,
+            durationMinutes: duration,
+          });
+          $('calendar-result').textContent = res.already_saved
+            ? 'Already in your Field Notes Google Calendar - not added twice.'
+            : res.event_link
+              ? 'Saved to your Field Notes Google Calendar. You can open the event there: ' + res.event_link
+              : 'Saved to your Field Notes Google Calendar.';
+        } finally {
+          $('btn-calendar-create').disabled = false;
+        }
       } else {
         const outcome = await invoke('fn_create_calendar_event', {
           meetingId: viewingMeetingId,

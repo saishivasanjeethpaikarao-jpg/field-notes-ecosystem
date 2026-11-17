@@ -9,7 +9,10 @@
 //! Field Notes calendar id this module creates).
 //!
 //! OAuth reuses the Field Notes Windows Desktop client (same client as the
-//! identity-only device link in link.rs) with the calendar.events scope;
+//! identity-only device link in link.rs) with the calendar.app.created scope
+//! (the least scope that can create and use an app-owned calendar; verified
+//! against the official Google API reference on 2026-11-17). It cannot read
+//! or list the owner's other calendars at all;
 //! Google's own consent screen is the per-account gate, shown every connect
 //! (prompt=consent). The refresh token lives in Windows Credential Manager
 //! via the keyring crate - never in files, logs, or this source. It is
@@ -26,8 +29,19 @@ use tauri::{AppHandle, Emitter};
 use super::link;
 use super::notes;
 
+/// Least scope that supports an app-owned calendar only, verified
+/// 2026-11-17 against the official API reference:
+/// - calendars.insert requires calendar | calendar.app.created | calendar.calendars
+///   (calendar.events is NOT accepted - creating a calendar is impossible under it)
+/// - events.insert accepts calendar.app.created
+/// - calendarList.list requires calendar.readonly | calendar, so name-based
+///   discovery is impossible under the least scope - which also means this
+///   module can never select an unrelated existing calendar by name. The id
+///   of the calendar THIS install created is stored in Credential Manager.
+/// - calendar.app.created per the auth page: "Make secondary Google
+///   calendars, and see, create, change, and delete events on them."
 const GCAL_SCOPE: &str =
-    "openid email https://www.googleapis.com/auth/calendar.events";
+    "openid email https://www.googleapis.com/auth/calendar.app.created";
 const CAL_API: &str = "https://www.googleapis.com/calendar/v3";
 const USERINFO: &str = "https://openidconnect.googleapis.com/v1/userinfo";
 const REVOKE: &str = "https://oauth2.googleapis.com/revoke";
@@ -38,6 +52,9 @@ const CALENDAR_NAME: &str = "Field Notes";
 const KEYRING_SERVICE: &str = "in.arena.fieldnotes";
 const KEY_REFRESH: &str = "gcal-refresh-token";
 const KEY_EMAIL: &str = "gcal-email";
+/// Id of the secondary calendar created by THIS install. Never the name:
+/// name-only matching could select an unrelated existing calendar.
+const KEY_CAL_ID: &str = "gcal-calendar-id";
 
 #[derive(Clone, serde::Serialize)]
 pub struct GcalStatus {
@@ -49,6 +66,10 @@ pub struct GcalStatus {
 pub struct GcalAddResult {
     pub event_link: String,
     pub calendar: String,
+    /// True when Google reported the identical event already exists (409 on
+    /// the deterministic id): a duplicate click or a retry after an
+    /// ambiguous outcome, NOT a new event.
+    pub already_saved: bool,
 }
 
 // ---------- secure token storage (Windows Credential Manager) ----------
@@ -139,6 +160,9 @@ pub fn fn_gcal_disconnect() -> Result<(), String> {
 
 /// Add the owner-reviewed event to the Field Notes Google Calendar. The
 /// dialog's confirmed values are the only input; nothing is invented here.
+/// Idempotent: the event id is a deterministic hash of the reviewed values,
+/// so a duplicate click or a retry after an ambiguous transport failure
+/// returns already_saved instead of creating a second event.
 #[tauri::command]
 pub fn fn_gcal_add_event(
     title: String,
@@ -156,34 +180,29 @@ pub fn fn_gcal_add_event(
     }
     let client = reqwest::blocking::Client::new();
     let access = fresh_access_token(&client)?;
-    let cal_id = ensure_field_notes_calendar(&client, &access)?;
-    let body = event_body(&title, start, duration_minutes);
-    let (status, json) = post_google_json(
+    let mut cal_id = ensure_field_notes_calendar(&client, &access)?;
+    let mut body = event_body(&title, start, duration_minutes);
+    body["id"] = serde_json::Value::String(event_id_for(&title, start, duration_minutes));
+    let (mut status, mut json) = post_google_json(
         &client,
         &format!("{CAL_API}/calendars/{}/events", link::urlencode(&cal_id)),
         &access,
         &body,
     )?;
-    match status {
-        200 | 201 => {
-            let link_out = json
-                .get("htmlLink")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .to_string();
-            Ok(GcalAddResult {
-                event_link: link_out,
-                calendar: CALENDAR_NAME.to_string(),
-            })
-        }
-        401 => Err("Google Calendar access expired. Connect again from About this laptop.".into()),
-        403 => Err(
-            "Google did not allow the calendar change. Reconnect and approve the calendar permission."
-                .into(),
-        ),
-        404 => Err("The Field Notes calendar was not found in this Google account. Disconnect and connect again to recreate it.".into()),
-        other => Err(format!("Google Calendar answered {other}; the event was not saved")),
+    if status == 404 {
+        // The app-created calendar was deleted in Google. Make a fresh one
+        // and retry the identical insert once (same id, still idempotent).
+        cal_id = create_field_notes_calendar(&client, &access)?;
+        let retry = post_google_json(
+            &client,
+            &format!("{CAL_API}/calendars/{}/events", link::urlencode(&cal_id)),
+            &access,
+            &body,
+        )?;
+        status = retry.0;
+        json = retry.1;
     }
+    insert_outcome(status, &json)
 }
 
 // ---------- OAuth connect flow (loopback + PKCE, same pattern as link.rs) ----------
@@ -366,29 +385,30 @@ fn post_google_json(
     Ok((status, json))
 }
 
-/// Find the separate Field Notes calendar's id, creating it when absent.
-/// Only this calendar is ever read or written.
+/// The id of the Field Notes calendar created by this install: the stored
+/// id when present, otherwise a new secondary calendar whose id is stored.
+/// Discovery by name is deliberately impossible (the least scope cannot
+/// list calendars), so an unrelated existing calendar can never be picked.
 fn ensure_field_notes_calendar(
     client: &reqwest::blocking::Client,
     access: &str,
 ) -> Result<String, String> {
-    let (status, json) = get_json(
-        client,
-        &format!("{CAL_API}/users/me/calendarList?maxResults=250"),
-        access,
-    )?;
-    if status == 200 {
-        if let Some(id) = pick_field_notes_calendar(&json) {
-            return Ok(id);
-        }
-    } else if status == 401 {
-        return Err("Google Calendar access expired. Connect again from About this laptop.".into());
-    } else {
-        return Err(format!("Google Calendar list answered {status}"));
+    if let Some(id) = read_secret(KEY_CAL_ID)? {
+        return Ok(id);
     }
+    create_field_notes_calendar(client, access)
+}
+
+/// Create the secondary Field Notes calendar (calendars.insert; under the
+/// calendar.app.created scope this is the only kind of calendar the app can
+/// make) and store its id in Windows Credential Manager.
+fn create_field_notes_calendar(
+    client: &reqwest::blocking::Client,
+    access: &str,
+) -> Result<String, String> {
     let body = serde_json::json!({
         "summary": CALENDAR_NAME,
-        "description": "Events reviewed and added from the Field Notes app.",
+        "description": "Events reviewed and added from the Field Notes Windows app.",
     });
     let (status, json) = post_google_json(
         client,
@@ -397,25 +417,62 @@ fn ensure_field_notes_calendar(
         &body,
     )?;
     if status == 200 || status == 201 {
-        json.get("id")
+        let id = json
+            .get("id")
             .and_then(|v| v.as_str())
-            .map(|s| s.to_string())
-            .ok_or_else(|| "Google created the calendar without an id".to_string())
+            .ok_or_else(|| "Google created the calendar without an id".to_string())?
+            .to_string();
+        store_secret(KEY_CAL_ID, &id)?;
+        Ok(id)
+    } else if status == 401 {
+        Err("Google Calendar access expired. Connect again from About this laptop.".into())
+    } else if status == 403 {
+        Err("Google did not allow creating the Field Notes calendar. Reconnect and approve the calendar permission.".into())
     } else {
         Err(format!("could not create the Field Notes calendar (Google answered {status})"))
     }
 }
 
-/// The id of the calendar titled "Field Notes" in a calendarList response,
-/// or None. Pure: unit-tested.
-fn pick_field_notes_calendar(list: &serde_json::Value) -> Option<String> {
-    list.get("items")?
-        .as_array()?
-        .iter()
-        .find(|c| c.get("summary").and_then(|v| v.as_str()) == Some(CALENDAR_NAME))
-        .and_then(|c| c.get("id"))
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
+/// Deterministic event id for idempotent inserts. Google requires
+/// lowercase a-v and 0-9 (base32hex), at least 5 chars; lowercase hex is a
+/// subset, so the sha256 of the reviewed values qualifies. Identical
+/// reviewed values produce the identical id, so Google answers a repeat
+/// insert with 409 instead of creating a duplicate - this is what makes a
+/// double click and a retry after an ambiguous transport failure safe.
+fn event_id_for(title: &str, start: (i64, i64, i64, i64, i64, i64), duration_minutes: u32) -> String {
+    let (y, mo, d, h, mi, _) = start;
+    let material = format!("fieldnotes|{title}|{y:04}-{mo:02}-{d:02}T{h:02}:{mi:02}Z|{duration_minutes}");
+    let digest = sha2::Sha256::digest(material.as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("fn{}", &hex[..30])
+}
+
+/// Map an events.insert response to an outcome. Pure: unit-tested for every
+/// branch. 404 is handled by the caller (calendar recreate + one retry) and
+/// never reaches this function.
+fn insert_outcome(status: u16, json: &serde_json::Value) -> Result<GcalAddResult, String> {
+    match status {
+        200 | 201 => Ok(GcalAddResult {
+            event_link: json
+                .get("htmlLink")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            calendar: CALENDAR_NAME.to_string(),
+            already_saved: false,
+        }),
+        409 => Ok(GcalAddResult {
+            event_link: String::new(),
+            calendar: CALENDAR_NAME.to_string(),
+            already_saved: true,
+        }),
+        401 => Err("Google Calendar access expired. Connect again from About this laptop.".into()),
+        403 => Err(
+            "Google did not allow the calendar change. Reconnect and approve the calendar permission."
+                .into(),
+        ),
+        other => Err(format!("Google Calendar answered {other}; the event was not saved. Retrying the same event will not duplicate it.")),
+    }
 }
 
 /// The events.insert body for an owner-reviewed event, UTC times, mirroring
@@ -457,29 +514,43 @@ mod gcal_tests {
         assert!(url.contains("prompt=consent"));
         assert!(url.contains("code_challenge=challenge123"));
         assert!(url.contains("code_challenge_method=S256"));
-        assert!(url.contains("calendar.events"));
+        assert!(url.contains("calendar.app.created"));
+        assert!(!url.contains("calendar.events%20"), "must not request the broader events scope");
         assert!(url.contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A9999"));
     }
 
     #[test]
-    fn picks_only_the_field_notes_calendar() {
-        let list = serde_json::json!({
-            "items": [
-                {"id": "primary", "summary": "Personal"},
-                {"id": "abc123@group.calendar.google.com", "summary": "Field Notes"},
-                {"id": "other", "summary": "Field Notes Extra"},
-            ]
-        });
-        assert_eq!(
-            pick_field_notes_calendar(&list),
-            Some("abc123@group.calendar.google.com".to_string())
-        );
-        let empty = serde_json::json!({"items": [{"id": "primary", "summary": "Personal"}]});
-        assert_eq!(pick_field_notes_calendar(&empty), None);
-        assert_eq!(pick_field_notes_calendar(&serde_json::json!({})), None);
+    fn event_id_is_deterministic_and_google_legal() {
+        let a = event_id_for("Weekly Review", (2026, 11, 16, 18, 30, 0), 42);
+        let b = event_id_for("Weekly Review", (2026, 11, 16, 18, 30, 0), 42);
+        assert_eq!(a, b, "same reviewed values must give the same id (duplicate-click safety)");
+        assert!(a.len() >= 5 && a.len() <= 1024);
+        assert!(a.chars().all(|c| c.is_ascii_digit() || ('a'..='v').contains(&c)),
+            "Google requires base32hex (a-v, 0-9): {a}");
+        // Any change to the reviewed values changes the id.
+        assert_ne!(a, event_id_for("Weekly Review", (2026, 11, 16, 18, 31, 0), 42));
+        assert_ne!(a, event_id_for("Weekly Review", (2026, 11, 16, 18, 30, 0), 43));
+        assert_ne!(a, event_id_for("Weekly review", (2026, 11, 16, 18, 30, 0), 42));
     }
 
     #[test]
+    fn insert_outcome_maps_every_branch() {
+        let ok = serde_json::json!({"htmlLink": "https://calendar.google.com/event?eid=x"});
+        let r = insert_outcome(200, &ok).unwrap();
+        assert!(!r.already_saved && r.event_link.contains("eid=x") && r.calendar == "Field Notes");
+        let r = insert_outcome(201, &serde_json::json!({})).unwrap();
+        assert!(!r.already_saved && r.event_link.is_empty());
+        // 409: identical event already exists - retry/duplicate click is NOT an error.
+        let r = insert_outcome(409, &serde_json::json!({})).unwrap();
+        assert!(r.already_saved);
+        assert!(insert_outcome(401, &serde_json::json!({})).unwrap_err().contains("Connect again"));
+        assert!(insert_outcome(403, &serde_json::json!({})).unwrap_err().contains("permission"));
+        let e = insert_outcome(500, &serde_json::json!({})).unwrap_err();
+        assert!(e.contains("500") && e.contains("will not duplicate"));
+    }
+
+    #[test]
+    fn event_body_uses_reviewed_values_and_real_duration() {    #[test]
     fn event_body_uses_reviewed_values_and_real_duration() {
         let body = event_body("Weekly Review", (2026, 11, 16, 18, 30, 0), 42);
         assert_eq!(body["summary"], "Weekly Review");

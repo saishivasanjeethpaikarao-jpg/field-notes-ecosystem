@@ -219,12 +219,12 @@
           <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
           <p class="fine-print" id="export-result"></p>
           <button id="btn-calendar" class="btn btn-secondary btn-large">Add to Calendar</button>
-          <p class="fine-print">Creates a calendar file (.ics) and passes it to your
+          <p class="fine-print" id="calendar-intro">Creates a calendar file (.ics) and passes it to your
           calendar app for confirmation. It is not Google Calendar sync.</p>
 
           <div class="calendar-box hidden" id="calendar-box">
             <h3 class="draft-title">What should go into your calendar?</h3>
-            <p class="fine-print">It can be the meeting itself or a follow-up. Check or change
+            <p class="fine-print" id="calendar-dialog-note">It can be the meeting itself or a follow-up. Check or change
             every field - the event is only a suggestion until you save it in your calendar app.</p>
             <label class="field-label" for="cal-title">Title</label>
             <input id="cal-title" class="text-input" type="text" />
@@ -274,8 +274,9 @@
             </div>
             <p class="fine-print">Off by default. When connected, Add to Calendar saves events you
             review here straight to a separate Field Notes calendar in your Google account. Your
-            other calendars are never touched, and the calendar-file (.ics) option stays available
-            either way. Google shows its own permission prompt when you connect.</p>
+            other calendars cannot even be read (Google's permission only covers calendars this
+            app creates), and the calendar-file (.ics) option stays available either way.
+            Google shows its own permission prompt when you connect.</p>
             <button id="btn-gcal-connect" class="btn btn-secondary">Connect Google Calendar</button>
             <button id="btn-gcal-disconnect" class="btn btn-secondary hidden">Disconnect</button>
             <p class="fine-print" id="gcal-status-line"></p>
