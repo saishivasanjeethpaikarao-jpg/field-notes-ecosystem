@@ -72,7 +72,7 @@ jobs:
           printf '%s' "${{ secrets.FIELD_NOTES_DEBUG_KEYSTORE }}" | base64 -d > android/app/debug.keystore
 
       - name: Build debug APK
-        timeout-minutes: 15
+        timeout-minutes: 35
         working-directory: field_notes
         run: flutter build apk --debug --dart-define=DRAGONFLY_RECORDING_UPLOADS=true --dart-define=FIELD_NOTES_GOOGLE_SERVER_CLIENT_ID=177490111819-cuvcm1cpr0thj4k1dcjiqh8dn4njid7u.apps.googleusercontent.com
 
