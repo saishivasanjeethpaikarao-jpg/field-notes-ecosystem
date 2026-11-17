@@ -151,6 +151,7 @@ tauri-plugin-single-instance = "=2.3.7"
 # Selected-window capture (fieldnotes/capture.rs): Windows.Graphics.Capture
 # via windows-rs only - the OS picker is the sole selection path by design.
 [target.'cfg(target_os = "windows")'.dependencies]
+keyring = { version = "3", default-features = false, features = ["windows-native"] }
 # windows 0.58 feature names carry no "Windows_" prefix (cargo's own
 # available-features list, run 43723080188 log 2026-11-15).
 windows = { version = "0.58", features = [

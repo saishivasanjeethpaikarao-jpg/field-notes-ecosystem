@@ -76,6 +76,7 @@
   $('nav-about').addEventListener('click', async () => {
     if (state.capturing) return;
     await fillAbout();
+    refreshGcalStatus();
     showView('about');
   });
 
@@ -455,6 +456,62 @@
     }
   }
 
+  /* ------------ Google Calendar connect (off by default) ------------ */
+  let gcalConnected = false;
+  let calendarSaveMode = 'ics'; // 'ics' | 'google'
+
+  async function refreshGcalStatus() {
+    try {
+      const st = await invoke('fn_gcal_status');
+      gcalConnected = !!st.connected;
+      $('gcal-desc').textContent = st.connected
+        ? 'Connected as ' + (st.email || 'your Google account')
+        : 'Not connected';
+      $('gcal-chip').classList.toggle('hidden', !st.connected);
+      $('btn-gcal-connect').classList.toggle('hidden', st.connected);
+      $('btn-gcal-disconnect').classList.toggle('hidden', !st.connected);
+    } catch (e) { $('gcal-desc').textContent = String(e); }
+  }
+
+  $('btn-gcal-connect').addEventListener('click', async () => {
+    $('gcal-status-line').textContent = 'Opening Google sign-in in your browser...';
+    try { await invoke('fn_gcal_connect'); }
+    catch (e) { $('gcal-status-line').textContent = String(e); }
+  });
+
+  $('btn-gcal-disconnect').addEventListener('click', async () => {
+    try {
+      await invoke('fn_gcal_disconnect');
+      $('gcal-status-line').textContent =
+        'Disconnected. The Field Notes calendar and its events stay in your Google account; this laptop can no longer add to it.';
+      await refreshGcalStatus();
+    } catch (e) { $('gcal-status-line').textContent = String(e); }
+  });
+
+  listen('fn-gcal', (ev) => {
+    const p = ev.payload || {};
+    if (p.stage === 'done') {
+      $('gcal-status-line').textContent = 'Google Calendar connected' + (p.email ? ' as ' + p.email : '') + '.';
+      refreshGcalStatus();
+    } else if (p.stage === 'error') {
+      $('gcal-status-line').textContent = p.reason || 'Connect failed.';
+    } else if (p.stage === 'signed-in') {
+      $('gcal-status-line').textContent = 'Sign-in received, finishing...';
+    }
+  });
+
+  function setCalendarSaveMode(mode) {
+    calendarSaveMode = mode;
+    const google = mode === 'google';
+    $('calendar-mode').firstChild.textContent = google
+      ? 'Save to: your Field Notes Google Calendar '
+      : 'Save to: a calendar file (.ics) ';
+    $('calendar-mode-switch').classList.toggle('hidden', google || !gcalConnected);
+    $('calendar-mode-switch-ics').classList.toggle('hidden', !google);
+  }
+  $('calendar-mode-switch').addEventListener('click', (ev) => { ev.preventDefault(); setCalendarSaveMode('google'); });
+  $('calendar-mode-switch-ics').addEventListener('click', (ev) => { ev.preventDefault(); setCalendarSaveMode('ics'); });
+
   /* ------------ AI notes draft (owner-initiated, review before save) ------------ */
 
   let currentDraft = null;
@@ -621,6 +678,11 @@
     if (!viewingMeetingId) return;
     $('calendar-result').textContent = '';
     try {
+      try {
+        const gst = await invoke('fn_gcal_status');
+        gcalConnected = !!gst.connected;
+      } catch (_) { gcalConnected = false; }
+      setCalendarSaveMode(gcalConnected ? 'google' : 'ics');
       const pre = await invoke('fn_calendar_prefill', { meetingId: viewingMeetingId });
       $('cal-title').value = pre.title || '';
       $('cal-date').value = '';
@@ -659,15 +721,26 @@
     const startUtc = u.slice(0, 4) + u.slice(5, 7) + u.slice(8, 10) + 'T' +
       u.slice(11, 13) + u.slice(14, 16) + '00Z';
     try {
-      const outcome = await invoke('fn_create_calendar_event', {
-        meetingId: viewingMeetingId,
-        title: $('cal-title').value,
-        startUtc,
-        durationMinutes: duration,
-      });
-      $('calendar-result').textContent = outcome.launched
-        ? 'Created ' + outcome.path + ' and passed it to your calendar app. If the event window appeared, check the details and save it there - nothing is added until you do.'
-        : 'Saved the calendar file at ' + outcome.path + ', but no calendar app accepted it (Windows may not have one set for .ics files). Open the file yourself to add the event.';
+      if (calendarSaveMode === 'google') {
+        const res = await invoke('fn_gcal_add_event', {
+          title: $('cal-title').value,
+          startUtc,
+          durationMinutes: duration,
+        });
+        $('calendar-result').textContent = res.event_link
+          ? 'Saved to your Field Notes Google Calendar. You can open the event there: ' + res.event_link
+          : 'Saved to your Field Notes Google Calendar.';
+      } else {
+        const outcome = await invoke('fn_create_calendar_event', {
+          meetingId: viewingMeetingId,
+          title: $('cal-title').value,
+          startUtc,
+          durationMinutes: duration,
+        });
+        $('calendar-result').textContent = outcome.launched
+          ? 'Created ' + outcome.path + ' and passed it to your calendar app. If the event window appeared, check the details and save it there - nothing is added until you do.'
+          : 'Saved the calendar file at ' + outcome.path + ', but no calendar app accepted it (Windows may not have one set for .ics files). Open the file yourself to add the event.';
+      }
     } catch (e) { $('calendar-result').textContent = String(e); }
   });
 

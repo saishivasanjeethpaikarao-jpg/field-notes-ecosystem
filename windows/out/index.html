@@ -234,6 +234,7 @@
             <input id="cal-time" class="text-input" type="time" />
             <label class="field-label" for="cal-duration">Length (minutes)</label>
             <input id="cal-duration" class="text-input" type="number" min="1" max="1440" />
+            <p class="fine-print" id="calendar-mode">Save to: a calendar file (.ics) <a href="#" id="calendar-mode-switch" class="hidden">save to Google Calendar instead</a><a href="#" id="calendar-mode-switch-ics" class="hidden">use a calendar file instead</a></p>
             <p class="fine-print" id="calendar-note"></p>
             <button id="btn-calendar-create" class="btn btn-primary btn-large">Create calendar event</button>
             <button id="btn-calendar-cancel" class="btn btn-secondary">Cancel</button>
@@ -260,6 +261,24 @@
             <p class="fine-print">Linked with a Google account the owner recognizes. This laptop keeps only
             an approval secret - not your email address; the family service holds the Google email on the
             owner's list so it can recognize this laptop. The app reads no email, contacts or files.</p>
+          </div>
+
+          <div class="section">
+            <h3 class="section-title">Google Calendar</h3>
+            <div class="about-row">
+              <div class="about-row-main">
+                <div class="capture-row-title">Status</div>
+                <div class="capture-row-desc" id="gcal-desc">Not connected</div>
+              </div>
+              <span class="linked-chip hidden" id="gcal-chip">Connected</span>
+            </div>
+            <p class="fine-print">Off by default. When connected, Add to Calendar saves events you
+            review here straight to a separate Field Notes calendar in your Google account. Your
+            other calendars are never touched, and the calendar-file (.ics) option stays available
+            either way. Google shows its own permission prompt when you connect.</p>
+            <button id="btn-gcal-connect" class="btn btn-secondary">Connect Google Calendar</button>
+            <button id="btn-gcal-disconnect" class="btn btn-secondary hidden">Disconnect</button>
+            <p class="fine-print" id="gcal-status-line"></p>
           </div>
 
           <div class="section">

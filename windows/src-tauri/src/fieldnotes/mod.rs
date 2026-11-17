@@ -20,6 +20,7 @@
 
 #[cfg(target_os = "windows")]
 pub mod capture;
+pub mod gcal;
 pub mod helper;
 pub mod link;
 pub mod mic;

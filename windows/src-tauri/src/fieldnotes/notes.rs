@@ -579,7 +579,7 @@ fn ics_fold(line: &str) -> String {
 /// Strictly parses "YYYYMMDDTHHMMSSZ" into (y, mo, d, h, mi, s), rejecting
 /// impossible dates (Feb 30, hour 24, ...). No fallback value exists: the
 /// caller must supply a real, owner-confirmed start.
-fn parse_ics_utc(stamp: &str) -> Option<(i64, i64, i64, i64, i64, i64)> {
+pub(crate) fn parse_ics_utc(stamp: &str) -> Option<(i64, i64, i64, i64, i64, i64)> {
     const DIM: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
     let b = stamp.as_bytes();
     if b.len() != 16 || b[8] != b'T' || b[15] != b'Z' {
@@ -640,7 +640,7 @@ fn unix_to_ics(secs: u64) -> String {
 
 /// Civil start (y, mo, d, h, mi) plus a duration in minutes, rollover-safe
 /// across midnight, month, year and leap day via day arithmetic.
-fn add_minutes(start: (i64, i64, i64, i64, i64), add: u32) -> (i64, i64, i64, i64, i64) {
+pub(crate) fn add_minutes(start: (i64, i64, i64, i64, i64), add: u32) -> (i64, i64, i64, i64, i64) {
     let (y, mo, d, h, mi) = start;
     let total = h * 60 + mi + add as i64;
     let (days, rem) = (total / 1440, total % 1440);

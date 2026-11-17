@@ -38,10 +38,10 @@ pub const DESKTOP_CLIENT_ID: &str =
 /// public by design: every shipped binary carries it and Google does not
 /// rely on its secrecy for installed apps (PKCE is the real protection of
 /// the code exchange). This is NOT a server credential.
-const DESKTOP_CLIENT_SECRET: &str = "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";
+pub(crate) const DESKTOP_CLIENT_SECRET: &str = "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";
 
-const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+pub(crate) const AUTH_ENDPOINT: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+pub(crate) const TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
 /// Identity only - no other Google data.
 const SCOPE: &str = "openid email";
 const DEVICE_LABEL: &str = "Field Notes Windows";
@@ -53,7 +53,7 @@ fn sha256_hex(bytes: &[u8]) -> String {
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn b64url_nopad(bytes: &[u8]) -> String {
+pub(crate) fn b64url_nopad(bytes: &[u8]) -> String {
     const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut out = String::with_capacity(bytes.len() * 4 / 3 + 2);
     for chunk in bytes.chunks(3) {
@@ -73,7 +73,7 @@ fn b64url_nopad(bytes: &[u8]) -> String {
     out
 }
 
-fn urlencode(s: &str) -> String {
+pub(crate) fn urlencode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         match b {
@@ -348,7 +348,7 @@ fn run_link_flow_inner(app: &AppHandle) -> Result<(), String> {
 
 /// Block until the browser redirects to the loopback listener (or timeout).
 /// Answers the browser with a minimal "return to the app" page.
-fn wait_for_code(listener: &TcpListener) -> Result<String, String> {
+pub(crate) fn wait_for_code(listener: &TcpListener) -> Result<String, String> {
     let deadline = std::time::Instant::now() + LISTEN_TIMEOUT;
     loop {
         if std::time::Instant::now() > deadline {
