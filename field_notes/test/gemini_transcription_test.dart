@@ -11,7 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:field_notes/gemini_transcription.dart';
 import 'package:field_notes/transcription.dart';
 
-import 'cloud_audio_segments_test.dart' show sparseWav;
+import 'cloud_audio_segments_test.dart' show sparseWav, sparseWavMagic;
 
 void main() {
   late Directory dir;
@@ -71,10 +71,34 @@ void main() {
           return {'status': 'done', 'text': 'saved section'};
         };
         final future = st.debugTranscribe(n) as Future<TranscriptResult>;
-        await Future.any([
-          entered.future,
-          future.then((r) => throw StateError('early result ${r.error}')),
-        ]).timeout(const Duration(seconds: 5));
+        try {
+          await Future.any([
+            entered.future,
+            future.then((r) => throw StateError('early result ${r.error}')),
+          ]).timeout(const Duration(seconds: 5));
+        } catch (e) {
+          // Temporary race diagnostic: what does the fixture file actually
+          // contain on disk at the moment the provider rejects it?
+          final rf = await File(f.path).open();
+          final head = await rf.read(44);
+          final flen = await rf.length();
+          await rf.close();
+          final hex = head
+              .take(12)
+              .map((b) => b.toRadixString(16).padLeft(2, '0'))
+              .join(' ');
+          final rf2 = await File(f.path).open();
+          await rf2.setPosition(flen - 16);
+          final tail = await rf2.read(16);
+          await rf2.close();
+          final magicOk = tail.length == 16 &&
+              String.fromCharCodes(tail) ==
+                  String.fromCharCodes(sparseWavMagic);
+          throw StateError(
+            '$e | at-catch: exists=${File(f.path).existsSync()} len=$flen '
+            'head44len=${head.length} first12=[$hex] tailMagicOk=$magicOk',
+          );
+        }
         final duplicate = await st.debugTranscribe(n) as TranscriptResult;
         expect(duplicate.status, TranscriptionStatus.pending);
         expect(sends, 1);

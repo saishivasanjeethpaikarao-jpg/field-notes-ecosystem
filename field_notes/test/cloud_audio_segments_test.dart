@@ -26,20 +26,18 @@ Future<File> sparseWav(Directory dir, int frames, {int rate = 16000}) async {
   final f = await p.open(mode: FileMode.write);
   await f.writeFrom(head);
   await f.truncate(44 + frames * 2);
+  // Temporary race diagnostic: magic token at the tail, so a later reader can
+  // tell our exact write apart from a replaced or partially-persisted file.
+  await f.setPosition(44 + frames * 2 - 16);
+  await f.writeFrom(sparseWavMagic);
   await f.close();
-  final check = await p.open();
-  final back = await check.read(44);
-  await check.close();
-  if (back.length != 44 ||
-      String.fromCharCodes(back.sublist(0, 4)) != 'RIFF' ||
-      String.fromCharCodes(back.sublist(8, 12)) != 'WAVE') {
-    throw StateError(
-      'sparseWav wrote a bad header to ${p.path}: ${back.length} bytes, '
-      'first 12: ${back.take(12).map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}',
-    );
-  }
   return p;
 }
+
+/// Temporary race diagnostic: tail marker written by sparseWav.
+final Uint8List sparseWavMagic = Uint8List.fromList(
+  'FNSPARSEMAGIC777'.codeUnits,
+);
 
 void main() {
   late Directory dir;
