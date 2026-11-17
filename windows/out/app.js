@@ -439,6 +439,8 @@
     switchScreen('done');
     viewingMeetingId = meetingId;
     draftReset();
+    $('calendar-box').classList.add('hidden');
+    $('calendar-result').textContent = '';
     $('export-result').textContent = '';
     $('done-title').textContent = 'Meeting finished';
     const box = $('done-notes');
@@ -608,12 +610,64 @@
       .map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || id;
   }
 
+  // "YYYYMMDDTHHMMSSZ" -> local Date for the dialog's date/time fields.
+  function icsUtcToLocal(ics) {
+    return new Date(Date.UTC(+ics.slice(0, 4), +ics.slice(4, 6) - 1, +ics.slice(6, 8),
+      +ics.slice(9, 11), +ics.slice(11, 13)));
+  }
+  function pad2(n) { return String(n).padStart(2, '0'); }
+
   $('btn-calendar').addEventListener('click', async () => {
     if (!viewingMeetingId) return;
+    $('calendar-result').textContent = '';
     try {
-      await invoke('fn_create_calendar_event', { meetingId: viewingMeetingId });
-      $('calendar-result').textContent =
-        'Your calendar app opened with a prefilled event. Check the time and save it there - nothing is added until you do.';
+      const pre = await invoke('fn_calendar_prefill', { meetingId: viewingMeetingId });
+      $('cal-title').value = pre.title || '';
+      $('cal-date').value = '';
+      $('cal-time').value = '';
+      $('cal-duration').value = pre.duration_minutes && pre.duration_minutes > 0 ? pre.duration_minutes : '';
+      if (pre.recorded_start_utc) {
+        const d = icsUtcToLocal(pre.recorded_start_utc);
+        $('cal-date').value = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+        $('cal-time').value = pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+        $('calendar-note').textContent =
+          'Date, time and length come from what the app recorded when this meeting happened (shown in your time zone). Change anything - for example to book a follow-up instead.';
+      } else {
+        $('calendar-note').textContent =
+          "This meeting's start time isn't recorded (it was saved by an older version). Choose the date, time and length yourself.";
+      }
+      $('calendar-box').classList.remove('hidden');
+    } catch (e) { $('calendar-result').textContent = String(e); }
+  });
+
+  $('btn-calendar-cancel').addEventListener('click', () => {
+    $('calendar-box').classList.add('hidden');
+  });
+
+  $('btn-calendar-create').addEventListener('click', async () => {
+    if (!viewingMeetingId) return;
+    const date = $('cal-date').value, time = $('cal-time').value;
+    const duration = parseInt($('cal-duration').value, 10);
+    if (!date || !time || !(duration >= 1)) {
+      $('calendar-result').textContent = 'Choose a date, a start time and a length first.';
+      return;
+    }
+    const [y, mo, d] = date.split('-').map(Number);
+    const [h, mi] = time.split(':').map(Number);
+    const local = new Date(y, mo - 1, d, h, mi);
+    const u = local.toISOString(); // local wall time -> UTC stamp
+    const startUtc = u.slice(0, 4) + u.slice(5, 7) + u.slice(8, 10) + 'T' +
+      u.slice(11, 13) + u.slice(14, 16) + '00Z';
+    try {
+      const outcome = await invoke('fn_create_calendar_event', {
+        meetingId: viewingMeetingId,
+        title: $('cal-title').value,
+        startUtc,
+        durationMinutes: duration,
+      });
+      $('calendar-result').textContent = outcome.opened
+        ? 'Created ' + outcome.path + ' and opened it with your calendar app. Save the event there - nothing is added until you do.'
+        : 'Saved the calendar file at ' + outcome.path + ', but no calendar app opened it (Windows may not have one set for .ics files). Open the file yourself to add the event.';
     } catch (e) { $('calendar-result').textContent = String(e); }
   });
 
@@ -656,6 +710,8 @@
         viewingFromPast = true;
         switchScreen('done');
         viewingMeetingId = m.id;
+        $('calendar-box').classList.add('hidden');
+        $('calendar-result').textContent = '';
         $('done-title').textContent = 'Meeting notes';
         $('done-summary').textContent = '';
         $('export-result').textContent = '';

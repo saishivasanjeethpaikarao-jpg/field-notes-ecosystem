@@ -324,6 +324,14 @@ select.text-input {
 .nv-gap { height: 6px; }
 
 /* AI notes draft review */
+.calendar-box {
+  margin: 10px 0 6px; padding: 16px 18px;
+  background: #f2f7ff; border: 1px solid #cfdef8; border-radius: var(--radius);
+}
+.calendar-box .text-input { width: 100%; box-sizing: border-box; margin: 4px 0 10px; }
+.calendar-box .btn-large { margin-top: 6px; }
+.calendar-box .btn-secondary { margin: 8px 0 0 8px; }
+
 .draft-box {
   margin: 18px 0 6px; padding: 16px 18px;
   background: #fdf8ec; border: 1px solid #f0e0b8; border-radius: var(--radius);

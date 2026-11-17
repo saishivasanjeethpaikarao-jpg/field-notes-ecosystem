@@ -219,7 +219,26 @@
           <button id="btn-export" class="btn btn-secondary btn-large">Save a copy to Documents</button>
           <p class="fine-print" id="export-result"></p>
           <button id="btn-calendar" class="btn btn-secondary btn-large">Add to Calendar</button>
-          <p class="fine-print" id="calendar-result"></p>
+          <p class="fine-print">Creates a calendar file (.ics) your calendar app opens for
+          confirmation. It is not Google Calendar sync.</p>
+
+          <div class="calendar-box hidden" id="calendar-box">
+            <h3 class="draft-title">What should go into your calendar?</h3>
+            <p class="fine-print">It can be the meeting itself or a follow-up. Check or change
+            every field - the event is only a suggestion until you save it in your calendar app.</p>
+            <label class="field-label" for="cal-title">Title</label>
+            <input id="cal-title" class="text-input" type="text" />
+            <label class="field-label" for="cal-date">Date</label>
+            <input id="cal-date" class="text-input" type="date" />
+            <label class="field-label" for="cal-time">Start time</label>
+            <input id="cal-time" class="text-input" type="time" />
+            <label class="field-label" for="cal-duration">Length (minutes)</label>
+            <input id="cal-duration" class="text-input" type="number" min="1" max="1440" />
+            <p class="fine-print" id="calendar-note"></p>
+            <button id="btn-calendar-create" class="btn btn-primary btn-large">Create calendar event</button>
+            <button id="btn-calendar-cancel" class="btn btn-secondary">Cancel</button>
+            <p class="fine-print" id="calendar-result"></p>
+          </div>
           <button id="btn-new-meeting" class="btn btn-primary btn-large">New meeting</button>
         </div>
       </div>

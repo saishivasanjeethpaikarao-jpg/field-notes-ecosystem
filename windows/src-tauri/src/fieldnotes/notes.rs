@@ -137,12 +137,24 @@ pub fn fn_get_notes(app: AppHandle, meeting_id: String) -> Result<String, String
 /// Export a copy to the user's Documents folder. Returns the saved path.
 #[tauri::command]
 pub fn fn_export_notes(app: AppHandle, meeting_id: String) -> Result<String, String> {
-    let src = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
-    let text = std::fs::read_to_string(&src).map_err(|_| "no notes stored for this meeting".to_string())?;
+    let meetings = meetings_dir(&app)?;
     let docs = dirs::document_dir().ok_or("Documents folder not found")?;
-    let dest = docs.join(format!("Field Notes - {}.md", safe_id(&meeting_id)));
-    std::fs::write(&dest, text).map_err(|e| format!("export: {e}"))?;
+    let dest = export_notes_core(&meetings, &docs, &meeting_id)?;
     Ok(dest.to_string_lossy().to_string())
+}
+
+/// Export with explicit folders, so fixture tests can cover the real
+/// read/write path without a Tauri runtime.
+fn export_notes_core(
+    meetings: &std::path::Path,
+    docs: &std::path::Path,
+    meeting_id: &str,
+) -> Result<std::path::PathBuf, String> {
+    let src = meetings.join(format!("{}.md", safe_id(meeting_id)));
+    let text = std::fs::read_to_string(&src).map_err(|_| "no notes stored for this meeting".to_string())?;
+    let dest = docs.join(format!("Field Notes - {}.md", safe_id(meeting_id)));
+    std::fs::write(&dest, text).map_err(|e| format!("export: {e}"))?;
+    Ok(dest)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -385,10 +397,19 @@ pub fn fn_apply_draft(
     meeting_id: String,
     section_markdown: String,
 ) -> Result<(), String> {
+    apply_draft_core(&meetings_dir(&app)?, &meeting_id, &section_markdown)
+}
+
+/// Draft-append with an explicit folder, fixture-testable like export.
+fn apply_draft_core(
+    meetings: &std::path::Path,
+    meeting_id: &str,
+    section_markdown: &str,
+) -> Result<(), String> {
     if section_markdown.len() > 18_000 {
         return Err("draft section too large".into());
     }
-    let path = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
+    let path = meetings.join(format!("{}.md", safe_id(meeting_id)));
     let mut doc = std::fs::read_to_string(&path)
         .map_err(|_| "No saved notes for this meeting.".to_string())?;
     doc.push_str("\n\n## AI notes draft (reviewed before saving)\n\n");
@@ -555,70 +576,170 @@ fn ics_fold(line: &str) -> String {
     out
 }
 
-/// Builds a VEVENT for a meeting. The id's UTC start stamp becomes DTSTART;
-/// the calendar app shows a prefilled editor and the person confirms there,
-/// so a one-hour placeholder length is used and can be adjusted before saving.
-pub fn build_ics(meeting_id: &str, notes: &str, dtstamp_utc: &str) -> String {
-    let title = display_title(meeting_id);
-    let (dtstart, dtend) = match split_id_time(meeting_id) {
-        Some((_, ymd, hm)) => {
-            let y: i64 = ymd[0..4].parse().unwrap_or(1970);
-            let mo: i64 = ymd[5..7].parse().unwrap_or(1);
-            let d: i64 = ymd[8..10].parse().unwrap_or(1);
-            let h: i64 = hm[0..2].parse().unwrap_or(0);
-            let mi: i64 = hm[2..4].parse().unwrap_or(0);
-            let (ey, emo, ed, eh, emi) = add_one_hour(y, mo, d, h, mi);
-            (
-                format!("{:04}{:02}{:02}T{:02}{:02}00Z", y, mo, d, h, mi),
-                format!("{:04}{:02}{:02}T{:02}{:02}00Z", ey, emo, ed, eh, emi),
-            )
-        }
-        None => (dtstamp_utc.to_string(), dtstamp_utc.to_string()),
-    };
-    let mut body = String::new();
-    body.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Field Notes//Meeting//EN\r\n");
-    body.push_str("BEGIN:VEVENT\r\n");
-    body.push_str(&ics_fold(&format!("UID:{}@fieldnotes", ics_escape(meeting_id))));
-    body.push_str("\r\n");
-    body.push_str(&format!("DTSTAMP:{dtstamp_utc}\r\nDTSTART:{dtstart}\r\nDTEND:{dtend}\r\n"));
-    body.push_str(&ics_fold(&format!("SUMMARY:{}", ics_escape(&title))));
-    body.push_str("\r\n");
-    body.push_str(&ics_fold(&format!("DESCRIPTION:{}", ics_escape(notes))));
-    body.push_str("\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
-    body
+/// Strictly parses "YYYYMMDDTHHMMSSZ" into (y, mo, d, h, mi, s), rejecting
+/// impossible dates (Feb 30, hour 24, ...). No fallback value exists: the
+/// caller must supply a real, owner-confirmed start.
+fn parse_ics_utc(stamp: &str) -> Option<(i64, i64, i64, i64, i64, i64)> {
+    const DIM: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let b = stamp.as_bytes();
+    if b.len() != 16 || b[8] != b'T' || b[15] != b'Z' {
+        return None;
+    }
+    if !b
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 8 || i == 15 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    let n = |a: usize, z: usize| stamp[a..z].parse::<i64>().ok();
+    let (y, mo, d, h, mi, sec) = (n(0, 4)?, n(4, 6)?, n(6, 8)?, n(9, 11)?, n(11, 13)?, n(13, 15)?);
+    if !(1..=12).contains(&mo) || h > 23 || mi > 59 || sec > 59 {
+        return None;
+    }
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let dim = if mo == 2 && leap { 29 } else { DIM[(mo - 1) as usize] };
+    if !(1..=dim).contains(&d) {
+        return None;
+    }
+    Some((y, mo, d, h, mi, sec))
 }
 
-/// Leap-year aware +1h for the placeholder event length.
-fn add_one_hour(y: i64, mo: i64, d: i64, h: i64, mi: i64) -> (i64, i64, i64, i64, i64) {
-    const DIM: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
-    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
-    let mut (y, mo, d, h) = (y, mo, d, h + 1);
-    if h >= 24 {
-        h = 0;
-        d += 1;
-        let dim = if mo == 2 && leap { 29 } else { DIM[(mo - 1) as usize] };
-        if d > dim {
-            d = 1;
-            mo += 1;
-            if mo > 12 {
-                mo = 1;
-                y += 1;
+/// Days since 1970-01-01 to (year, month, day) - Howard Hinnant's algorithm.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// (year, month, day) to days since 1970-01-01 - Hinnant's inverse.
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Seconds-since-epoch to YYYYMMDDTHHMMSSZ (UTC), no external crates.
+fn unix_to_ics(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    let (y, m, d) = civil_from_days(days);
+    format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", y, m, d, h, mi, s)
+}
+
+/// Civil start (y, mo, d, h, mi) plus a duration in minutes, rollover-safe
+/// across midnight, month, year and leap day via day arithmetic.
+fn add_minutes(start: (i64, i64, i64, i64, i64), add: u32) -> (i64, i64, i64, i64, i64) {
+    let (y, mo, d, h, mi) = start;
+    let total = h * 60 + mi + add as i64;
+    let (days, rem) = (total / 1440, total % 1440);
+    let (ny, nmo, nd) = civil_from_days(days_from_civil(y, mo, d) + days);
+    (ny, nmo, nd, rem / 60, rem % 60)
+}
+
+/// The start stamp embedded in a shell-generated meeting id. Provenance:
+/// verified in windows/out/app.js currentMeetingId() - the shell builds the
+/// id from `new Date().toISOString()` at capture start, so the stamp is a
+/// genuine UTC start recorded by this app on this laptop, not a guess.
+/// It is still only a suggestion; the owner confirms it in the dialog.
+fn recorded_start_utc(meeting_id: &str) -> Option<String> {
+    let (_, ymd, hm) = split_id_time(meeting_id)?;
+    Some(format!("{}T{}00Z", ymd.replace('-', ""), hm))
+}
+
+/// Reads the recorded "Duration: M:SS" line from stored notes (written by
+/// assemble_notes from real chunk timestamps). Whole minutes; the owner can
+/// adjust it in the dialog.
+fn parse_stored_duration(notes: &str) -> Option<u32> {
+    for line in notes.lines() {
+        if let Some(rest) = line.strip_prefix("Duration: ") {
+            let (m, sec) = rest.trim().split_once(':')?;
+            let m: u32 = m.trim().parse().ok()?;
+            let sec: u32 = sec.trim().parse().ok()?;
+            if sec > 59 {
+                return None;
             }
+            return Some(m);
         }
     }
-    (y, mo, d, h, mi)
+    None
 }
 
-/// Writes a calendar file for the meeting and opens it with the laptop's
-/// calendar app, which shows a prefilled event; nothing is saved to any
-/// calendar until the person confirms it there. Same consent shape as the
-/// phone's INSERT-intent handoff: explicit tap, local file, confirm in the
-/// calendar app.
+/// Suggested calendar details for the confirmation dialog. Every field is
+/// a suggestion the owner can change; nothing here creates anything.
+#[derive(Clone, Serialize)]
+pub struct CalendarPrefill {
+    pub title: String,
+    pub recorded_start_utc: Option<String>,
+    pub duration_minutes: Option<u32>,
+}
+
+/// Suggestions for the Add to Calendar dialog: title from the id slug,
+/// start from the stamp the app recorded at capture start (None for older
+/// records without one), duration from the stored notes (None when the
+/// stored document has no parseable Duration line).
 #[tauri::command]
-pub fn fn_create_calendar_event(app: AppHandle, meeting_id: String) -> Result<String, String> {
+pub fn fn_calendar_prefill(app: AppHandle, meeting_id: String) -> Result<CalendarPrefill, String> {
     let src = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
-    let text =
-        std::fs::read_to_string(&src).map_err(|_| "no notes stored for this meeting".to_string())?;
+    let text = std::fs::read_to_string(&src)
+        .map_err(|_| "no notes stored for this meeting".to_string())?;
+    Ok(CalendarPrefill {
+        title: display_title(&meeting_id),
+        recorded_start_utc: recorded_start_utc(&meeting_id),
+        duration_minutes: parse_stored_duration(&text),
+    })
+}
+
+/// What actually happened after creating the calendar file, so the frontend
+/// never claims an editor opened when none did.
+#[derive(Clone, Serialize)]
+pub struct CalendarOutcome {
+    pub path: String,
+    pub opened: bool,
+}
+
+/// Writes a calendar file from the owner-confirmed dialog values and tries
+/// to open it with the laptop's default handler for .ics files. No times or
+/// durations are invented: start must be a real date the owner confirmed
+/// (prefilled from the recorded start when one exists), and the duration is
+/// the owner's value (prefilled from the stored recording length). `opened`
+/// reports whether an application accepted the file; on machines with no
+/// calendar app associated the file is still written and the UI says so.
+/// Same consent shape as the phone's INSERT-intent handoff: explicit tap,
+/// local file, confirm in the calendar app. This is not Google Calendar
+/// sync - it hands a file to whatever calendar app the laptop has.
+#[tauri::command]
+pub fn fn_create_calendar_event(
+    app: AppHandle,
+    meeting_id: String,
+    title: String,
+    start_utc: String,
+    duration_minutes: u32,
+) -> Result<CalendarOutcome, String> {
+    let (y, mo, d, h, mi, _) = parse_ics_utc(&start_utc)
+        .ok_or_else(|| "start must be a real date and time".to_string())?;
+    if !(1..=1_440).contains(&duration_minutes) {
+        return Err("duration must be between 1 minute and 24 hours".into());
+    }
+    let title = if title.trim().is_empty() {
+        display_title(&meeting_id)
+    } else {
+        title.trim().to_string()
+    };
+    let src = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
+    let text = std::fs::read_to_string(&src)
+        .map_err(|_| "no notes stored for this meeting".to_string())?;
     let docs = dirs::document_dir().ok_or("Documents folder not found")?;
     let dest = docs.join(format!("Field Notes - {}.ics", safe_id(&meeting_id)));
     let dtstamp = {
@@ -628,34 +749,61 @@ pub fn fn_create_calendar_event(app: AppHandle, meeting_id: String) -> Result<St
             .unwrap_or(0);
         unix_to_ics(now)
     };
-    std::fs::write(&dest, build_ics(&meeting_id, &text, &dtstamp))
-        .map_err(|e| format!("calendar file: {e}"))?;
-    open::that_detached(&dest).map_err(|e| format!("could not open the calendar app: {e}"))?;
-    Ok(dest.to_string_lossy().to_string())
+    std::fs::write(
+        &dest,
+        build_ics(&meeting_id, &title, (y, mo, d, h, mi), duration_minutes, &text, &dtstamp),
+    )
+    .map_err(|e| format!("calendar file: {e}"))?;
+    let opened = open::that_detached(&dest).is_ok();
+    Ok(CalendarOutcome {
+        path: dest.to_string_lossy().to_string(),
+        opened,
+    })
 }
 
-/// Seconds-since-epoch to YYYYMMDDTHHMMSSZ (UTC), no external crates.
-fn unix_to_ics(secs: u64) -> String {
-    let days = (secs / 86_400) as i64;
-    let rem = secs % 86_400;
-    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    // Civil-from-days (Howard Hinnant's algorithm).
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = if m <= 2 { y + 1 } else { y };
-    format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", y, m, d, h, mi, s)
+/// Builds a VEVENT from owner-confirmed details. No field is invented here:
+/// start and duration come from the confirmed dialog values, and the
+/// description mirrors the Android app's calendar text (short pointer, not
+/// the full transcript).
+pub fn build_ics(
+    uid: &str,
+    title: &str,
+    start: (i64, i64, i64, i64, i64),
+    duration_minutes: u32,
+    notes: &str,
+    dtstamp_utc: &str,
+) -> String {
+    let (y, mo, d, h, mi) = start;
+    let (ey, emo, ed, eh, emi) = add_minutes(start, duration_minutes);
+    let _ = notes; // kept in the signature for a future short-summary line
+    let desc = format!(
+        "Recorded with Field Notes ({duration_minutes} min). Full notes are saved in the app under Past meetings."
+    );
+    let mut body = String::new();
+    body.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Field Notes//Meeting//EN\r\n");
+    body.push_str("BEGIN:VEVENT\r\n");
+    body.push_str(&ics_fold(&format!("UID:{}@fieldnotes", ics_escape(uid))));
+    body.push_str("\r\n");
+    body.push_str(&format!(
+        "DTSTAMP:{dtstamp_utc}\r\nDTSTART:{y:04}{mo:02}{d:02}T{h:02}{mi:02}00Z\r\nDTEND:{ey:04}{emo:02}{ed:02}T{eh:02}{emi:02}00Z\r\n"
+    ));
+    body.push_str(&ics_fold(&format!("SUMMARY:{}", ics_escape(title))));
+    body.push_str("\r\n");
+    body.push_str(&ics_fold(&format!("DESCRIPTION:{}", ics_escape(&desc))));
+    body.push_str("\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    body
 }
 
 #[cfg(test)]
 mod calendar_tests {
     use super::*;
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("fn-test-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn display_title_humanizes_shell_ids() {
@@ -672,29 +820,69 @@ mod calendar_tests {
     }
 
     #[test]
+    fn recorded_start_comes_from_verified_shell_stamp() {
+        assert_eq!(
+            recorded_start_utc("weekly-review-2026-11-161830"),
+            Some("20261116T183000Z".to_string())
+        );
+        assert_eq!(recorded_start_utc("old-meeting-without-stamp"), None);
+    }
+
+    #[test]
+    fn stored_duration_parses_whole_minutes() {
+        assert_eq!(parse_stored_duration("header\nDuration: 42:07\nrest"), Some(42));
+        assert_eq!(parse_stored_duration("Duration: 0:45"), Some(0));
+        assert_eq!(parse_stored_duration("Duration: 9:99"), None);
+        assert_eq!(parse_stored_duration("no duration here"), None);
+        assert_eq!(parse_stored_duration("Duration: abc"), None);
+    }
+
+    #[test]
+    fn parse_ics_utc_accepts_only_real_dates() {
+        assert_eq!(
+            parse_ics_utc("20261116T183000Z"),
+            Some((2026, 11, 16, 18, 30, 0))
+        );
+        assert!(parse_ics_utc("20280229T235900Z").is_some(), "leap day is real");
+        assert_eq!(parse_ics_utc("20260230T000000Z"), None, "Feb 30 rejected");
+        assert_eq!(parse_ics_utc("20261116T243000Z"), None, "hour 24 rejected");
+        assert_eq!(parse_ics_utc("20261316T183000Z"), None, "month 13 rejected");
+        assert_eq!(parse_ics_utc("20261116T1830Z"), None, "wrong length rejected");
+        assert_eq!(parse_ics_utc("20261116T183000"), None, "missing Z rejected");
+    }
+
+    #[test]
     fn ics_escapes_text_chars() {
         assert_eq!(ics_escape("a;b,c\\d\ne\rf"), "a\\;b\\,c\\\\d\\nef");
     }
 
     #[test]
-    fn ics_event_uses_id_start_utc_and_one_hour() {
-        let ics = build_ics("weekly-review-2026-11-161830", "Groundnut notes.", "20261117T000000Z");
+    fn ics_event_uses_confirmed_start_and_duration() {
+        let ics = build_ics(
+            "weekly-review-2026-11-161830",
+            "Weekly Review",
+            (2026, 11, 16, 18, 30),
+            42,
+            "notes",
+            "20261117T000000Z",
+        );
         assert!(ics.contains("DTSTART:20261116T183000Z"));
-        assert!(ics.contains("DTEND:20261116T193000Z"));
+        assert!(ics.contains("DTEND:20261116T191200Z"), "real 42-minute duration, not an invented hour");
         assert!(ics.contains("SUMMARY:Weekly Review"));
         assert!(ics.contains("UID:weekly-review-2026-11-161830@fieldnotes"));
-        assert!(ics.contains("DESCRIPTION:Groundnut notes."));
+        assert!(ics.contains("Recorded with Field Notes (42 min)"));
         assert!(ics.starts_with("BEGIN:VCALENDAR\r\n"));
         assert!(ics.ends_with("END:VCALENDAR\r\n"));
     }
 
     #[test]
-    fn ics_midnight_rolls_to_next_day_and_year() {
-        let ics = build_ics("n-2026-12-312330", "x", "20261117T000000Z");
-        assert!(ics.contains("DTSTART:20261231T233000Z"));
-        assert!(ics.contains("DTEND:20270101T003000Z"));
-        let leap = build_ics("n-2028-02-282330", "x", "20261117T000000Z");
+    fn ics_duration_rolls_over_midnight_year_and_leap_day() {
+        let ics = build_ics("n-2026-12-312330", "N", (2026, 12, 31, 23, 30), 90, "x", "20270101T000000Z");
+        assert!(ics.contains("DTEND:20270101T010000Z"));
+        let leap = build_ics("n-2028-02-282330", "N", (2028, 2, 28, 23, 30), 60, "x", "20280229T000000Z");
         assert!(leap.contains("DTEND:20280229T003000Z"));
+        let non_leap = build_ics("n-2027-02-282330", "N", (2027, 2, 28, 23, 30), 60, "x", "20270301T000000Z");
+        assert!(non_leap.contains("DTEND:20270301T003000Z"));
     }
 
     #[test]
@@ -712,5 +900,41 @@ mod calendar_tests {
         assert_eq!(unix_to_ics(0), "19700101T000000Z");
         // 2026-11-17 00:00:00 UTC = 1794873600
         assert_eq!(unix_to_ics(1_794_873_600), "20261117T000000Z");
+    }
+
+    #[test]
+    fn civil_day_conversion_round_trips() {
+        for (y, m, d) in [(1970, 1, 1), (2026, 11, 17), (2028, 2, 29), (2000, 2, 29), (1900, 3, 1)] {
+            assert_eq!(civil_from_days(days_from_civil(y, m, d)), (y, m, d));
+        }
+        assert_eq!(days_from_civil(1970, 1, 1), 0);
+    }
+
+    #[test]
+    fn export_core_writes_exact_notes_copy() {
+        let meetings = temp_dir("export-m");
+        let docs = temp_dir("export-d");
+        std::fs::write(meetings.join("vet-visit-2026-11-140900.md"), "stored notes body").unwrap();
+        let dest = export_notes_core(&meetings, &docs, "vet-visit-2026-11-140900").unwrap();
+        assert!(dest.ends_with("Field Notes - vet-visit-2026-11-140900.md"));
+        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "stored notes body");
+        assert!(export_notes_core(&meetings, &docs, "missing-2026-11-140900").is_err());
+        let _ = std::fs::remove_dir_all(&meetings);
+        let _ = std::fs::remove_dir_all(&docs);
+    }
+
+    #[test]
+    fn apply_draft_core_appends_and_enforces_size_cap() {
+        let meetings = temp_dir("draft-m");
+        std::fs::write(meetings.join("m-2026-11-161830.md"), "original notes").unwrap();
+        apply_draft_core(&meetings, "m-2026-11-161830", "Reviewed section.").unwrap();
+        let doc = std::fs::read_to_string(meetings.join("m-2026-11-161830.md")).unwrap();
+        assert!(doc.starts_with("original notes"));
+        assert!(doc.contains("## AI notes draft (reviewed before saving)"));
+        assert!(doc.contains("Reviewed section."));
+        let oversized = "x".repeat(18_001);
+        assert!(apply_draft_core(&meetings, "m-2026-11-161830", &oversized).is_err());
+        assert!(apply_draft_core(&meetings, "missing-2026-11-161830", "x").is_err());
+        let _ = std::fs::remove_dir_all(&meetings);
     }
 }
