@@ -27,6 +27,17 @@ Future<File> sparseWav(Directory dir, int frames, {int rate = 16000}) async {
   await f.writeFrom(head);
   await f.truncate(44 + frames * 2);
   await f.close();
+  final check = await p.open();
+  final back = await check.read(44);
+  await check.close();
+  if (back.length != 44 ||
+      String.fromCharCodes(back.sublist(0, 4)) != 'RIFF' ||
+      String.fromCharCodes(back.sublist(8, 12)) != 'WAVE') {
+    throw StateError(
+      'sparseWav wrote a bad header to ${p.path}: ${back.length} bytes, '
+      'first 12: ${back.take(12).map((b) => b.toRadixString(16).padLeft(2, '0')).join(' ')}',
+    );
+  }
   return p;
 }
 

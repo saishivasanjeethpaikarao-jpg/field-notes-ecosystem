@@ -358,3 +358,23 @@ select.text-input {
 .app-option:focus-visible, .past-row:focus-visible {
   outline: none; box-shadow: 0 0 0 3.5px rgba(10, 102, 255, .3);
 }
+
+/* ---------- actionable error banner ---------- */
+.error-banner {
+  font-size: 13.5px; font-weight: 600; color: var(--danger);
+  background: rgba(215, 0, 21, .07); border: 1px solid rgba(215, 0, 21, .28);
+  border-radius: var(--radius-sm); padding: 10px 12px; margin: 14px 0 0; line-height: 1.45;
+}
+.error-banner:empty { display: none; }
+
+/* ---------- narrow windows: sidebar collapses to an icon rail ---------- */
+@media (max-width: 720px) {
+  .sidebar { width: 62px; padding: 16px 8px 14px; align-items: center; }
+  .sidebar .brand-name { display: none; }
+  .sidebar .brand-small { padding: 2px 0 14px; }
+  .nav { width: 100%; }
+  .nav-item { font-size: 0; gap: 0; justify-content: center; padding: 10px 0; }
+  .nav-glyph { font-size: 15px; width: auto; }
+  .sidebar-foot { padding: 10px 0 2px; }
+  .linked-chip { font-size: 0; width: 12px; height: 12px; padding: 0; border-radius: 50%; }
+}
