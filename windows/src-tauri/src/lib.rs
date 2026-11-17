@@ -650,6 +650,7 @@ pub fn run() {
             fieldnotes::notes::fn_list_meetings,
             fieldnotes::notes::fn_get_notes,
             fieldnotes::notes::fn_export_notes,
+            fieldnotes::notes::fn_create_calendar_event,
             fieldnotes::notes::fn_draft_notes,
             fieldnotes::notes::fn_apply_draft,
             #[cfg(target_os = "windows")]

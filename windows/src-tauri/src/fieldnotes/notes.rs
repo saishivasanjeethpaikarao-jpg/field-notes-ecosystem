@@ -463,3 +463,254 @@ mod tests {
         assert!(doc.contains("Full coverage"));
     }
 }
+
+/// Human-readable title for a meeting id such as
+/// "weekly-review-2026-11-161830" ("Weekly review"). Ids that do not carry
+/// the shell's "-YYYY-MM-DDHHMM" start-time suffix are returned unchanged,
+/// so notes recorded by older builds keep their stored identity.
+pub fn display_title(meeting_id: &str) -> String {
+    let Some((stem, _, _)) = split_id_time(meeting_id) else {
+        return meeting_id.to_string();
+    };
+    let words: Vec<String> = stem
+        .split('-')
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut chars = w.chars();
+            match chars.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect();
+    if words.is_empty() {
+        meeting_id.to_string()
+    } else {
+        words.join(" ")
+    }
+}
+
+/// Splits "<slug>-YYYY-MM-DDHHMM" into (slug, ymd, hm). The shell stamps
+/// ids from `Date.toISOString()`, so ymd/hm are UTC. The stamp is the last
+/// 14 chars shaped 0000-00-000000, preceded by a dash.
+fn split_id_time(id: &str) -> Option<(&str, &str, &str)> {
+    let b = id.as_bytes();
+    if b.len() < 15 {
+        return None;
+    }
+    let stamp_start = b.len() - 14;
+    if b[stamp_start - 1] != b'-' {
+        return None;
+    }
+    let sb = &b[stamp_start..];
+    if sb[4] != b'-' || sb[7] != b'-' {
+        return None;
+    }
+    if !sb
+        .iter()
+        .enumerate()
+        .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit())
+    {
+        return None;
+    }
+    // Stamp bytes validated ASCII above, so these slice boundaries are safe.
+    let stamp = &id[stamp_start..];
+    let stem = &id[..stamp_start - 1];
+    if stem.is_empty() {
+        return None;
+    }
+    Some((stem, &stamp[0..10], &stamp[10..14]))
+}
+
+/// RFC 5545 TEXT escaping.
+fn ics_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 16);
+    for c in text.chars() {
+        match c {
+            '\\' => out.push_str("\\\\"),
+            ';' => out.push_str("\\;"),
+            ',' => out.push_str("\\,"),
+            '\n' => out.push_str("\\n"),
+            '\r' => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+/// Folds a content line at 75 octets (CRLF + single space continuation).
+fn ics_fold(line: &str) -> String {
+    let mut out = String::new();
+    let mut current = String::new();
+    for c in line.chars() {
+        let w = c.len_utf8();
+        if current.len() + w > 75 {
+            out.push_str(&current);
+            out.push_str("\r\n ");
+            current = String::from(" ");
+        }
+        current.push(c);
+    }
+    out.push_str(&current);
+    out
+}
+
+/// Builds a VEVENT for a meeting. The id's UTC start stamp becomes DTSTART;
+/// the calendar app shows a prefilled editor and the person confirms there,
+/// so a one-hour placeholder length is used and can be adjusted before saving.
+pub fn build_ics(meeting_id: &str, notes: &str, dtstamp_utc: &str) -> String {
+    let title = display_title(meeting_id);
+    let (dtstart, dtend) = match split_id_time(meeting_id) {
+        Some((_, ymd, hm)) => {
+            let y: i64 = ymd[0..4].parse().unwrap_or(1970);
+            let mo: i64 = ymd[5..7].parse().unwrap_or(1);
+            let d: i64 = ymd[8..10].parse().unwrap_or(1);
+            let h: i64 = hm[0..2].parse().unwrap_or(0);
+            let mi: i64 = hm[2..4].parse().unwrap_or(0);
+            let (ey, emo, ed, eh, emi) = add_one_hour(y, mo, d, h, mi);
+            (
+                format!("{:04}{:02}{:02}T{:02}{:02}00Z", y, mo, d, h, mi),
+                format!("{:04}{:02}{:02}T{:02}{:02}00Z", ey, emo, ed, eh, emi),
+            )
+        }
+        None => (dtstamp_utc.to_string(), dtstamp_utc.to_string()),
+    };
+    let mut body = String::new();
+    body.push_str("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Field Notes//Meeting//EN\r\n");
+    body.push_str("BEGIN:VEVENT\r\n");
+    body.push_str(&ics_fold(&format!("UID:{}@fieldnotes", ics_escape(meeting_id))));
+    body.push_str("\r\n");
+    body.push_str(&format!("DTSTAMP:{dtstamp_utc}\r\nDTSTART:{dtstart}\r\nDTEND:{dtend}\r\n"));
+    body.push_str(&ics_fold(&format!("SUMMARY:{}", ics_escape(&title))));
+    body.push_str("\r\n");
+    body.push_str(&ics_fold(&format!("DESCRIPTION:{}", ics_escape(notes))));
+    body.push_str("\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n");
+    body
+}
+
+/// Leap-year aware +1h for the placeholder event length.
+fn add_one_hour(y: i64, mo: i64, d: i64, h: i64, mi: i64) -> (i64, i64, i64, i64, i64) {
+    const DIM: [i64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    let leap = (y % 4 == 0 && y % 100 != 0) || y % 400 == 0;
+    let mut (y, mo, d, h) = (y, mo, d, h + 1);
+    if h >= 24 {
+        h = 0;
+        d += 1;
+        let dim = if mo == 2 && leap { 29 } else { DIM[(mo - 1) as usize] };
+        if d > dim {
+            d = 1;
+            mo += 1;
+            if mo > 12 {
+                mo = 1;
+                y += 1;
+            }
+        }
+    }
+    (y, mo, d, h, mi)
+}
+
+/// Writes a calendar file for the meeting and opens it with the laptop's
+/// calendar app, which shows a prefilled event; nothing is saved to any
+/// calendar until the person confirms it there. Same consent shape as the
+/// phone's INSERT-intent handoff: explicit tap, local file, confirm in the
+/// calendar app.
+#[tauri::command]
+pub fn fn_create_calendar_event(app: AppHandle, meeting_id: String) -> Result<String, String> {
+    let src = meetings_dir(&app)?.join(format!("{}.md", safe_id(&meeting_id)));
+    let text =
+        std::fs::read_to_string(&src).map_err(|_| "no notes stored for this meeting".to_string())?;
+    let docs = dirs::document_dir().ok_or("Documents folder not found")?;
+    let dest = docs.join(format!("Field Notes - {}.ics", safe_id(&meeting_id)));
+    let dtstamp = {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        unix_to_ics(now)
+    };
+    std::fs::write(&dest, build_ics(&meeting_id, &text, &dtstamp))
+        .map_err(|e| format!("calendar file: {e}"))?;
+    open::that_detached(&dest).map_err(|e| format!("could not open the calendar app: {e}"))?;
+    Ok(dest.to_string_lossy().to_string())
+}
+
+/// Seconds-since-epoch to YYYYMMDDTHHMMSSZ (UTC), no external crates.
+fn unix_to_ics(secs: u64) -> String {
+    let days = (secs / 86_400) as i64;
+    let rem = secs % 86_400;
+    let (h, mi, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
+    // Civil-from-days (Howard Hinnant's algorithm).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}{:02}{:02}T{:02}{:02}{:02}Z", y, m, d, h, mi, s)
+}
+
+#[cfg(test)]
+mod calendar_tests {
+    use super::*;
+
+    #[test]
+    fn display_title_humanizes_shell_ids() {
+        assert_eq!(display_title("weekly-review-2026-11-161830"), "Weekly Review");
+        assert_eq!(display_title("meeting-2026-01-010900"), "Meeting");
+        assert_eq!(display_title("vet-visit-2026-11-140900"), "Vet Visit");
+    }
+
+    #[test]
+    fn display_title_keeps_unknown_ids_unchanged() {
+        assert_eq!(display_title("old-meeting-without-stamp"), "old-meeting-without-stamp");
+        assert_eq!(display_title("2026-11-161830"), "2026-11-161830");
+        assert_eq!(display_title(""), "");
+    }
+
+    #[test]
+    fn ics_escapes_text_chars() {
+        assert_eq!(ics_escape("a;b,c\\d\ne\rf"), "a\\;b\\,c\\\\d\\nef");
+    }
+
+    #[test]
+    fn ics_event_uses_id_start_utc_and_one_hour() {
+        let ics = build_ics("weekly-review-2026-11-161830", "Groundnut notes.", "20261117T000000Z");
+        assert!(ics.contains("DTSTART:20261116T183000Z"));
+        assert!(ics.contains("DTEND:20261116T193000Z"));
+        assert!(ics.contains("SUMMARY:Weekly Review"));
+        assert!(ics.contains("UID:weekly-review-2026-11-161830@fieldnotes"));
+        assert!(ics.contains("DESCRIPTION:Groundnut notes."));
+        assert!(ics.starts_with("BEGIN:VCALENDAR\r\n"));
+        assert!(ics.ends_with("END:VCALENDAR\r\n"));
+    }
+
+    #[test]
+    fn ics_midnight_rolls_to_next_day_and_year() {
+        let ics = build_ics("n-2026-12-312330", "x", "20261117T000000Z");
+        assert!(ics.contains("DTSTART:20261231T233000Z"));
+        assert!(ics.contains("DTEND:20270101T003000Z"));
+        let leap = build_ics("n-2028-02-282330", "x", "20261117T000000Z");
+        assert!(leap.contains("DTEND:20280229T003000Z"));
+    }
+
+    #[test]
+    fn ics_fold_wraps_long_lines_under_75_octets() {
+        let long = "DESCRIPTION:".to_string() + &"a".repeat(200);
+        let folded = ics_fold(&long);
+        for line in folded.split("\r\n") {
+            assert!(line.len() <= 75, "line too long: {}", line.len());
+        }
+        assert!(folded.contains("\r\n "));
+    }
+
+    #[test]
+    fn unix_to_ics_matches_known_epoch() {
+        assert_eq!(unix_to_ics(0), "19700101T000000Z");
+        // 2026-11-17 00:00:00 UTC = 1794873600
+        assert_eq!(unix_to_ics(1_794_873_600), "20261117T000000Z");
+    }
+}

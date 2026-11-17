@@ -599,6 +599,24 @@
     } catch (e) { $('draft-status').textContent = String(e); }
   });
 
+  // Ids from the shell are "<slug>-YYYY-MM-DDHHMM" (UTC stamp); anything
+  // else (older records) is shown unchanged.
+  function displayTitle(id) {
+    const m = id.match(/^(.*)-(\d{4}-\d{2}-\d{2})(\d{4})$/);
+    if (!m || !m[1]) return id;
+    return m[1].split('-').filter(Boolean)
+      .map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ') || id;
+  }
+
+  $('btn-calendar').addEventListener('click', async () => {
+    if (!viewingMeetingId) return;
+    try {
+      await invoke('fn_create_calendar_event', { meetingId: viewingMeetingId });
+      $('calendar-result').textContent =
+        'Your calendar app opened with a prefilled event. Check the time and save it there - nothing is added until you do.';
+    } catch (e) { $('calendar-result').textContent = String(e); }
+  });
+
   $('btn-export').addEventListener('click', async () => {
     if (!viewingMeetingId) return;
     try {
@@ -626,7 +644,7 @@
       row.setAttribute('role', 'button');
       row.tabIndex = 0;
       const name = document.createElement('span');
-      name.textContent = m.id;
+      name.textContent = displayTitle(m.id);
       const date = document.createElement('span');
       date.className = 'past-date';
       date.textContent = m.modified_ms
