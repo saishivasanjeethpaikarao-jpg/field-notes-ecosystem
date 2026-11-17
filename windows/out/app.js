@@ -665,9 +665,9 @@
         startUtc,
         durationMinutes: duration,
       });
-      $('calendar-result').textContent = outcome.opened
-        ? 'Created ' + outcome.path + ' and opened it with your calendar app. Save the event there - nothing is added until you do.'
-        : 'Saved the calendar file at ' + outcome.path + ', but no calendar app opened it (Windows may not have one set for .ics files). Open the file yourself to add the event.';
+      $('calendar-result').textContent = outcome.launched
+        ? 'Created ' + outcome.path + ' and passed it to your calendar app. If the event window appeared, check the details and save it there - nothing is added until you do.'
+        : 'Saved the calendar file at ' + outcome.path + ', but no calendar app accepted it (Windows may not have one set for .ics files). Open the file yourself to add the event.';
     } catch (e) { $('calendar-result').textContent = String(e); }
   });
 

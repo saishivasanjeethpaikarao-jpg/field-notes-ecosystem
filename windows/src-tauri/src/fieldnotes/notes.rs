@@ -706,14 +706,17 @@ pub fn fn_calendar_prefill(app: AppHandle, meeting_id: String) -> Result<Calenda
 #[derive(Clone, Serialize)]
 pub struct CalendarOutcome {
     pub path: String,
-    pub opened: bool,
+    /// Only means the OS accepted the file-open request; it does not prove
+    /// a calendar editor actually appeared, so the UI says "passed to",
+    /// never "opened".
+    pub launched: bool,
 }
 
 /// Writes a calendar file from the owner-confirmed dialog values and tries
 /// to open it with the laptop's default handler for .ics files. No times or
 /// durations are invented: start must be a real date the owner confirmed
 /// (prefilled from the recorded start when one exists), and the duration is
-/// the owner's value (prefilled from the stored recording length). `opened`
+/// the owner's value (prefilled from the stored recording length). `launched`
 /// reports whether an application accepted the file; on machines with no
 /// calendar app associated the file is still written and the UI says so.
 /// Same consent shape as the phone's INSERT-intent handoff: explicit tap,
@@ -754,10 +757,10 @@ pub fn fn_create_calendar_event(
         build_ics(&meeting_id, &title, (y, mo, d, h, mi), duration_minutes, &text, &dtstamp),
     )
     .map_err(|e| format!("calendar file: {e}"))?;
-    let opened = open::that_detached(&dest).is_ok();
+    let launched = open::that_detached(&dest).is_ok();
     Ok(CalendarOutcome {
         path: dest.to_string_lossy().to_string(),
-        opened,
+        launched,
     })
 }
 
