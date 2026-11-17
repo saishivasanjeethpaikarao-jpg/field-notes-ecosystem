@@ -560,15 +560,21 @@ fn ics_escape(text: &str) -> String {
 }
 
 /// Folds a content line at 75 octets (CRLF + single space continuation).
+/// RFC 5545 folding: physical lines at most 75 octets, continuations start
+/// with one space. The continuation space occupies one of the 75 octets, so
+/// after the first wrap the content limit drops to 74. (CI run 44081275872
+/// caught the previous version double-counting the space: 76-octet lines.)
 fn ics_fold(line: &str) -> String {
     let mut out = String::new();
     let mut current = String::new();
+    let mut limit = 75usize;
     for c in line.chars() {
         let w = c.len_utf8();
-        if current.len() + w > 75 {
+        if current.len() + w > limit {
             out.push_str(&current);
             out.push_str("\r\n ");
-            current = String::from(" ");
+            current.clear();
+            limit = 74;
         }
         current.push(c);
     }
