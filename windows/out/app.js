@@ -629,7 +629,10 @@
       name.textContent = m.id;
       const date = document.createElement('span');
       date.className = 'past-date';
-      date.textContent = m.modified_ms ? new Date(m.modified_ms).toLocaleString() : '';
+      date.textContent = m.modified_ms
+        ? new Date(m.modified_ms).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) +
+          ', ' + new Date(m.modified_ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+        : '';
       row.appendChild(name); row.appendChild(date);
       const openNotes = async () => {
         viewingFromPast = true;

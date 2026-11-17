@@ -296,19 +296,26 @@ class SettingsPage extends StatelessWidget {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
         children: [
-          ListTile(
-            leading: const Icon(
-              Icons.security_outlined,
-              color: FnColors.primary,
-            ),
-            title: const Text('Phone permissions'),
-            subtitle: const Text(
-              'Microphone, location and recording notifications',
-            ),
-            onTap: () => Navigator.of(context).push<void>(
-              MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
-            ),
+          _GroupLabel('Phone'),
+          _SettingsGroup(
+            children: [
+              ListTile(
+                leading: const Icon(
+                  Icons.security_outlined,
+                  color: FnColors.primary,
+                ),
+                title: const Text('Phone permissions'),
+                subtitle: const Text(
+                  'Microphone, location and recording notifications',
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute(builder: (_) => const PermissionSetupPage()),
+                ),
+              ),
+            ],
           ),
+          const SizedBox(height: 16),
           if (onGoogleSetup != null) ...[
             _GroupLabel('Connection setup'),
             ListTile(
