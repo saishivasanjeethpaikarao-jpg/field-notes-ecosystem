@@ -209,18 +209,26 @@
     for (const app of ordered) {
       const row = document.createElement('div');
       row.className = 'app-option' + (state.selectedApp && state.selectedApp.pid === app.pid ? ' selected' : '');
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', state.selectedApp && state.selectedApp.pid === app.pid ? 'true' : 'false');
+      row.tabIndex = 0;
       const name = document.createElement('span');
       name.textContent = app.name;
       const st = document.createElement('span');
       st.className = 'app-option-state';
       st.textContent = app.state === 'active' ? 'playing audio' : 'idle';
       row.appendChild(name); row.appendChild(st);
-      row.addEventListener('click', () => {
+      const pick = () => {
         state.selectedApp = { pid: app.pid, name: app.name };
-        for (const el of list.children) el.classList.remove('selected');
+        for (const el of list.children) { el.classList.remove('selected'); el.setAttribute('aria-selected', 'false'); }
         row.classList.add('selected');
+        row.setAttribute('aria-selected', 'true');
         $('audio-desc').textContent = 'Capture audio from ' + app.name + ' (selected app only).';
         $('audio-risk').classList.remove('hidden');
+      };
+      row.addEventListener('click', pick);
+      row.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); pick(); }
       });
       list.appendChild(row);
     }
@@ -615,13 +623,15 @@
     for (const m of meetings.slice(0, 20)) {
       const row = document.createElement('div');
       row.className = 'past-row';
+      row.setAttribute('role', 'button');
+      row.tabIndex = 0;
       const name = document.createElement('span');
       name.textContent = m.id;
       const date = document.createElement('span');
       date.className = 'past-date';
       date.textContent = m.modified_ms ? new Date(m.modified_ms).toLocaleString() : '';
       row.appendChild(name); row.appendChild(date);
-      row.addEventListener('click', async () => {
+      const openNotes = async () => {
         viewingFromPast = true;
         switchScreen('done');
         viewingMeetingId = m.id;
@@ -630,6 +640,10 @@
         $('export-result').textContent = '';
         try { renderNotes(await invoke('fn_get_notes', { meetingId: m.id }), $('done-notes')); }
         catch (_) { $('done-notes').textContent = 'Could not load these notes.'; }
+      };
+      row.addEventListener('click', openNotes);
+      row.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); openNotes(); }
       });
       list.appendChild(row);
     }

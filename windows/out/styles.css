@@ -7,13 +7,13 @@
   --card: #ffffff;
   --ink: #1c1c1e;
   --ink-2: #5f5f66;
-  --ink-3: #8e8e96;
+  --ink-3: #6b6b73;
   --line: rgba(0, 0, 0, .09);
   --accent: #0a66ff;
   --accent-ink: #ffffff;
   --danger: #d70015;
   --ok: #34c759;
-  --ok-ink: #1e8e41;
+  --ok-ink: #176f33;
   --warn: #b25000;
   --radius: 16px;
   --radius-sm: 11px;
@@ -278,7 +278,8 @@ select.text-input {
   padding: 6px 13px; margin: 8px 8px 0 0;
 }
 
-.live-stats { display: flex; gap: 14px; margin-top: 28px; }
+.live-stats { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 28px; }
+.stat { min-width: 120px; }
 .stat {
   flex: 1; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius);
   box-shadow: var(--shadow-sm);
@@ -352,4 +353,8 @@ select.text-input {
   .screen:not(.hidden) { animation: none; }
   .record-dot, .status-dot-waiting { animation: none; }
   .toggle, .toggle-knob, .btn, .capture-row, .past-row, .text-input { transition: none; }
+}
+
+.app-option:focus-visible, .past-row:focus-visible {
+  outline: none; box-shadow: 0 0 0 3.5px rgba(10, 102, 255, .3);
 }

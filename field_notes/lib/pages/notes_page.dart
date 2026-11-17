@@ -82,8 +82,9 @@ class _NotesPageState extends State<NotesPage> {
   String _titleFor(Note n) {
     if (n.noteTitle.isNotEmpty) return n.noteTitle;
     if (n.placeLabel.isNotEmpty) return n.placeLabel;
-    if (n.location?.resolvedPlace.isNotEmpty == true)
+    if (n.location?.resolvedPlace.isNotEmpty == true) {
       return n.location!.resolvedPlace;
+    }
     if (n.transcript.isNotEmpty) {
       final firstLine = n.transcript.trim().split('\n').first.trim();
       if (firstLine.length <= 42) return firstLine;
@@ -330,6 +331,34 @@ class _NotesPageState extends State<NotesPage> {
     );
   }
 
+  /// Group label for a note's day: Today / Yesterday / the full date.
+  String _dayLabel(DateTime day) {
+    final now = clock.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final d = DateTime(day.year, day.month, day.day);
+    if (d == today) return 'Today';
+    if (d == today.subtract(const Duration(days: 1))) return 'Yesterday';
+    return DateFormat('EEEE, d MMMM yyyy').format(d);
+  }
+
+  /// List entries for the scroll view: day headers interleaved with notes,
+  /// newest first. Search results stay a flat list.
+  List<Object> get _entries {
+    final visible = _visible;
+    if (_query.trim().isNotEmpty) return List<Object>.from(visible);
+    final entries = <Object>[];
+    String? lastLabel;
+    for (final n in visible) {
+      final label = _dayLabel(n.createdAt);
+      if (label != lastLabel) {
+        entries.add(label);
+        lastLabel = label;
+      }
+      entries.add(n);
+    }
+    return entries;
+  }
+
   String _greeting() {
     final h = clock.now().hour;
     final base = h < 12
@@ -445,14 +474,12 @@ class _NotesPageState extends State<NotesPage> {
                   ),
                 ),
               ),
-            if (widget.notes.isNotEmpty)
+            if (widget.notes.isNotEmpty && _query.trim().isNotEmpty)
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(20, 14, 20, 4),
                   child: Text(
-                    _query.trim().isEmpty
-                        ? 'On this phone'
-                        : '${visible.length} match${visible.length == 1 ? '' : 'es'}',
+                    '${visible.length} match${visible.length == 1 ? '' : 'es'}',
                     style: const TextStyle(
                       fontSize: 17,
                       fontWeight: FontWeight.w700,
@@ -462,12 +489,34 @@ class _NotesPageState extends State<NotesPage> {
                 ),
               ),
             if (widget.notes.isEmpty)
-              const SliverFillRemaining(
+              SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
-                  child: Text(
-                    'No notes yet. Record your first field visit.',
-                    style: TextStyle(fontSize: 16, color: FnColors.muted),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Container(
+                        width: 72,
+                        height: 72,
+                        decoration: const BoxDecoration(
+                          color: FnColors.badgeBg,
+                          shape: BoxShape.circle,
+                        ),
+                        child: const Icon(
+                          Icons.mic_none_rounded,
+                          size: 34,
+                          color: FnColors.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      const Text('No notes yet', style: FnText.title),
+                      const SizedBox(height: 4),
+                      const Text(
+                        'No notes yet. Record your first field visit.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 16, color: FnColors.muted),
+                      ),
+                    ],
                   ),
                 ),
               )
@@ -483,8 +532,25 @@ class _NotesPageState extends State<NotesPage> {
               )
             else
               SliverList.builder(
-                itemCount: visible.length,
-                itemBuilder: (c, i) => _buildNoteCard(c, visible[i]),
+                itemCount: _entries.length,
+                itemBuilder: (c, i) {
+                  final entry = _entries[i];
+                  if (entry is String) {
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(20, i == 0 ? 12 : 18, 20, 3),
+                      child: Text(
+                        entry.toUpperCase(),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF8A846E),
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                    );
+                  }
+                  return _buildNoteCard(c, entry as Note);
+                },
               ),
             const SliverToBoxAdapter(child: SizedBox(height: 24)),
           ],

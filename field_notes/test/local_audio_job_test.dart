@@ -27,6 +27,16 @@ Future<File> wave(Directory dir, int seconds) async {
   await r.writeFrom(bytes);
   await r.truncate(44 + seconds * 32000);
   await r.close();
+  // Fail fast at the write if the header did not land, instead of surfacing
+  // deep inside decode as a WAV-conversion error (seen as a flake under
+  // full-suite load).
+  final check = await f.open(mode: FileMode.read);
+  final head = await check.read(12);
+  await check.close();
+  if (String.fromCharCodes(head.sublist(0, 4)) != 'RIFF' ||
+      String.fromCharCodes(head.sublist(8, 12)) != 'WAVE') {
+    throw StateError('wave fixture header not readable after write: $head');
+  }
   return f;
 }
 
